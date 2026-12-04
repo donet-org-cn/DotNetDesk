@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <PackageReference Include="BouncyCastle.Cryptography" Version="2.7.0" />
+    <PackageReference Include="SimdSkia.Core" Version="0.1.16" />
+    <PackageReference Include="SimdSkia.Imaging" Version="0.1.16" />
+    <PackageReference Include="SharpZipLib" Version="1.4.2" />
+    <InternalsVisibleTo Include="Remote.Tests" />
+  </ItemGroup>
+</Project>

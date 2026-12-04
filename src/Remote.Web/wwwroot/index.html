@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark"><title>远程桌面</title>
+  <link rel="stylesheet" href="/desk.css?v={css-version}">
+  <script src="/clipboard.js?v={clipboard-version}" defer></script><script src="/transfer.js?v={transfer-version}" defer></script><script src="/desk.js?v={js-version}" defer></script>
+</head>
+<body>
+  <header><div class="brand"><span class="monitor" aria-hidden="true"></span>远程桌面</div>
+    <div class="actions"><span class="state" id="status" role="status">未连接</span>
+      <button id="selection-copy" hidden title="复制远端所选文本到本机">复制</button><button id="local-paste" hidden title="在远端粘贴本机文本">粘贴</button>
+      <button id="clip" hidden>剪贴板</button><button id="media" hidden>文件与声音</button><button id="full" hidden>全屏</button><button id="end" hidden>断开</button></div>
+  </header>
+  <main id="setup">
+    <form id="connect" novalidate>
+      <h1>连接到服务器</h1>
+      <fieldset class="protocol"><legend>协议</legend>
+        <label><input type="radio" name="protocol" value="rdp" checked>RDP</label>
+        <label><input type="radio" name="protocol" value="vnc">VNC</label>
+      </fieldset>
+      <div class="pair"><label>服务器<input id="host" list="targets" required maxlength="512" placeholder="主机名、IP 或 地址:端口" autocomplete="off" spellcheck="false"></label>
+        <label>端口<input id="port" required type="number" min="1" max="65535" value="3389"></label></div>
+      <datalist id="targets"></datalist>
+      <label>账户<input id="user" autocomplete="username" placeholder="计算机名\用户名 或 域\用户名"></label>
+      <label>密码<input id="password" type="password" autocomplete="current-password"></label>
+      <label id="gateway-access" hidden>网关访问令牌<input id="token" type="password" autocomplete="off"></label>
+      <details><summary>连接选项</summary><div class="options">
+        <label id="size-row">RDP 分辨率<select id="size"><option>1280 × 800</option><option>1600 × 900</option><option>1920 × 1080</option><option>2560 × 1440</option></select></label>
+        <label>画面传输<select id="quality"><option value="lossless">无损 · 文字与办公</option><option value="motion">流畅 · 大范围更新使用 JPEG</option></select></label>
+        <label>服务器 SHA-256 指纹<input id="pin" placeholder="可选，固定证书或 VNC 公钥指纹" pattern="[0-9a-fA-F]{64}" spellcheck="false"></label>
+        <label class="check" id="tls-row" hidden><input type="checkbox" id="tls">要求 VeNCrypt 证书加密</label>
+        <label class="check"><input type="checkbox" id="audio" checked>播放远端声音</label>
+      </div></details>
+      <p id="message" role="alert" hidden></p>
+      <p id="boot-note" role="status">连接功能正在加载。如果此提示一直显示，请刷新页面或用系统浏览器打开。</p>
+      <button type="submit" class="primary" id="go" disabled><span id="go-label">加载中…</span><span aria-hidden="true">↗</span></button>
+    </form>
+  </main>
+  <section id="stage" hidden aria-label="远程会话"><canvas id="screen" tabindex="0" width="1" height="1" aria-label="远端桌面画面"></canvas>
+    <textarea id="native-paste" tabindex="-1" inputmode="none" autocomplete="off" aria-label="粘贴文本到远端"></textarea>
+    <div id="clip-notice" hidden><span id="clip-notice-text" role="status"></span> <button id="take-remote" hidden>复制到本机</button></div>
+    <div id="drop-hint" hidden>松开以上传文件</div>
+  </section>
+  <div id="dialog-shade" hidden></div>
+  <dialog id="transfer-panel" aria-labelledby="transfer-title"><button id="transfer-close" class="close" aria-label="关闭">×</button><h2 id="transfer-title">文件与声音</h2>
+    <p id="file-instructions"></p><input id="upload-picker" type="file" multiple hidden>
+    <div class="transfer-actions"><button id="choose-files" class="primary">选择文件上传</button><button id="cancel-upload" hidden>取消上传</button></div>
+    <progress id="upload-progress" hidden></progress><p id="file-result" role="status"></p>
+    <div id="native-destination" hidden><label>VNC 远端目标目录<input id="remote-directory" placeholder="C:\Users\Public\Downloads 或 /home/user/Downloads"></label><button id="write-remote" hidden>写入此目录</button></div>
+    <div id="received" hidden><h3>可下载到本机</h3><ul id="received-list"></ul></div>
+    <h3>远端传输页</h3><p>在远端浏览器打开此地址，可以双向收发文件，也可以共享远端声音。地址在本次连接期间有效。</p>
+    <input id="peer-url" readonly aria-label="本次会话的远端传输页地址">
+    <button id="peer-clipboard">将地址复制到远端剪贴板</button>
+    <h3>声音播放</h3><p id="remote-audio-state"></p><div class="transfer-actions"><button id="audio-toggle">开启声音</button><span id="audio-state" role="status"></span></div>
+  </dialog>
+  <dialog id="certificate" role="dialog" aria-modal="true" aria-labelledby="cert-title" aria-describedby="cert-reason">
+    <h2 id="cert-title">是否信任此服务器？</h2>
+    <p id="cert-target"></p><p id="cert-reason"></p>
+    <dl><dt id="cert-name-label">证书名称</dt><dd id="cert-name"></dd>
+      <dt id="cert-fingerprint-label">服务器证书 SHA-256</dt><dd class="fingerprint" id="cert-fingerprint"></dd>
+      <dt id="cert-previous-label" hidden>上次记住的 SHA-256</dt><dd class="fingerprint" id="cert-previous" hidden></dd></dl>
+    <div class="cert-actions"><button id="cert-cancel" autofocus>取消</button><button id="cert-once">仅本次信任</button>
+      <button id="cert-remember" class="primary">记住并连接</button></div>
+  </dialog>
+  <dialog id="clipboard" role="dialog" aria-modal="true" aria-labelledby="clip-title"><button id="clip-close" class="close" aria-label="关闭">×</button><h2 id="clip-title">文本剪贴板</h2>
+    <textarea id="cliptext" rows="7" maxlength="524288" aria-label="剪贴板文本"></textarea>
+    <div class="clip-actions"><button id="copy">复制到本机</button><button id="push" class="primary">发送到远端</button></div>
+    <p id="clipstatus" role="status"></p></dialog>
+</body></html>

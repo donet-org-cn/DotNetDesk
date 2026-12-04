@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Remote.Core/Remote.Core.csproj" />
+    <ProjectReference Include="../../src/Remote.Web/Remote.Web.csproj" />
+    <ProjectReference Include="../../src/Remote.Desktop/Remote.Desktop.csproj" />
+    <PackageReference Include="Lemutec.RemoteViewing" Version="1.2.1" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.0.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" PrivateAssets="all" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,31 @@
+bin/
+obj/
+.vs/
+TestResults/
+/artifacts/
+*.user
+*.suo
+*.log
+
+# Optional browser and protocol test dependencies
+node_modules/
+playwright-report/
+__pycache__/
+.venv/
+
+# Local deployment, machine settings, and secrets
+.agents/
+.aws/
+.codex/
+.env
+.env.*
+appsettings.json
+appsettings.*.json
+*.pfx
+*.p12
+*.pem
+*.key
+*.cer
+*.crt
+*.nupkg
+*.snupkg

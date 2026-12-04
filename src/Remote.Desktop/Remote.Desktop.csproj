@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Remote.Core/Remote.Core.csproj" />
+    <PackageReference Include="SimdSkia.Avalonia.Desktop" Version="0.1.16" GeneratePathProperty="true" />
+    <PackageReference Include="Avalonia" Version="[12.1.6]" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="[12.1.6]" />
+    <PackageReference Include="ppy.SDL3-CS" Version="2026.1002.1" />
+    <RuntimeHostConfigurationOption Include="System.Net.Security.UseManagedNtlm" Value="true" />
+    <InternalsVisibleTo Include="Remote.Tests" />
+  </ItemGroup>
+  <!-- SimdSkia includes the macOS bridge automatically on a Mac or with an osx RID.
+       Also ship it in portable distributions produced on Windows or Linux. -->
+  <ItemGroup Condition="'$(RuntimeIdentifier)' == '' And !$([MSBuild]::IsOSPlatform('OSX')) And '$(PkgSimdSkia_Avalonia_Desktop)' != ''">
+    <Content Include="$(PkgSimdSkia_Avalonia_Desktop)/hosts/12.1.6.0/native/libAvaloniaNative.dylib"
+             Link="libAvaloniaNative.dylib" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

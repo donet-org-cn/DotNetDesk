@@ -1,0 +1,11 @@
+<!doctype html><html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark">
+<title>远端传输页</title><link rel="stylesheet" href="/desk.css"><script src="/transfer.js" defer></script><script src="/peer.js" defer></script>
+</head><body><main><section class="transfer-card"><h1>远端传输页</h1><p id="peer-state" role="status">正在连接会话…</p>
+<div id="peer-controls" hidden><h2>下载到这台电脑</h2><p id="peer-empty">等待对方上传文件。</p><ul id="peer-list"></ul>
+<h2>发送给对方</h2><input id="peer-picker" type="file" multiple hidden>
+<div class="transfer-actions"><button id="peer-choose">选择文件</button><button id="peer-cancel" hidden>取消上传</button></div>
+<progress id="peer-progress" hidden></progress><p id="peer-result" role="status"></p>
+<div id="sound-share"><h2>共享这台电脑的声音</h2><p>选择要分享的标签页或屏幕，并勾选浏览器提供的音频选项。传输内容为所选来源的声音。</p>
+<button id="share-sound">开始共享声音</button><button id="resume-sound" hidden>启用音频采集</button><p id="share-status" role="status"></p></div>
+</div></section></main></body></html>
