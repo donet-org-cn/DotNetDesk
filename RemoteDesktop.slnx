@@ -2,6 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/Remote.Core/Remote.Core.csproj" />
     <Project Path="src/Remote.Desktop/Remote.Desktop.csproj" />
+    <Project Path="src/Remote.Host/Remote.Host.csproj" />
     <Project Path="src/Remote.Web/Remote.Web.csproj" />
   </Folder>
   <Folder Name="/tests/">

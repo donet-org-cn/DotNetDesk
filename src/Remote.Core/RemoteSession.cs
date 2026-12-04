@@ -31,6 +31,7 @@ public abstract class RemoteSession : IAsyncDisposable
     private bool tls12Hello;
     private string? tlsVersion;
     private protected string ConnectionStage { get; set; } = "建立连接";
+    private protected virtual string UnexpectedDisconnect() => "连接中断，对端未返回协议错误码";
     private uint? tlsSecurityMode;
     private readonly object lifecycleGate = new();
     private string? remoteText;
@@ -146,7 +147,6 @@ public abstract class RemoteSession : IAsyncDisposable
             var reader = Task.Factory.StartNew(() =>
             {
                 Handshake();
-                ConnectionStage = "远程会话传输";
                 while (!lifetime.IsCancellationRequested) Receive();
             }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
             try
@@ -217,7 +217,7 @@ public abstract class RemoteSession : IAsyncDisposable
             SocketException { SocketErrorCode: SocketError.ConnectionReset or SocketError.ConnectionAborted or SocketError.ConnectionRefused })
         {
             string detail = ex.GetBaseException() is SocketException { SocketErrorCode: SocketError.ConnectionRefused }
-                ? "目标端口拒绝了 TCP 连接" : "连接中断，对端未返回协议错误码";
+                ? "目标端口拒绝了 TCP 连接" : UnexpectedDisconnect();
             var failure = new TransportFailure($"{Options.Host}:{Options.Port} 在「{ConnectionStage}」阶段{detail}。", ex);
             ready.TrySetException(failure);
             throw failure;
@@ -289,9 +289,10 @@ public abstract class RemoteSession : IAsyncDisposable
         ClipboardShortcut("v");
     }
     protected virtual bool UsesCommandKey => false;
+    internal string ClipboardModifier => UsesCommandKey ? "MetaLeft" : "ControlLeft";
     private void ClipboardShortcut(string letter)
     {
-        var modifier = Keyboard.Key(UsesCommandKey ? "MetaLeft" : "ControlLeft", null, true);
+        var modifier = Keyboard.Key(ClipboardModifier, null, true);
         var key = Keyboard.Key("Key" + letter.ToUpperInvariant(), letter, true);
         SendInput(modifier); SendInput(key);
         SendInput(key with { Down = false }); SendInput(modifier with { Down = false });

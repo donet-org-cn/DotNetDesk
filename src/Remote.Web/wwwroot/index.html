@@ -26,7 +26,7 @@
       <label>密码<input id="password" type="password" autocomplete="current-password"></label>
       <label id="gateway-access" hidden>网关访问令牌<input id="token" type="password" autocomplete="off"></label>
       <details><summary>连接选项</summary><div class="options">
-        <label id="size-row">RDP 分辨率<select id="size"><option>1280 × 800</option><option>1600 × 900</option><option>1920 × 1080</option><option>2560 × 1440</option></select></label>
+        <label id="size-row">RDP 分辨率<select id="size"><option value="auto">自动（本机屏幕像素）</option><option>1280 × 800</option><option>1600 × 900</option><option>1920 × 1080</option><option>2560 × 1440</option><option>3840 × 2160</option><option>4096 × 2160</option></select></label>
         <label>画面传输<select id="quality"><option value="lossless">无损 · 文字与办公</option><option value="motion">流畅 · 大范围更新使用 JPEG</option></select></label>
         <label>服务器 SHA-256 指纹<input id="pin" placeholder="可选，固定证书或 VNC 公钥指纹" pattern="[0-9a-fA-F]{64}" spellcheck="false"></label>
         <label class="check" id="tls-row" hidden><input type="checkbox" id="tls">要求 VeNCrypt 证书加密</label>

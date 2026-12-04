@@ -15,7 +15,7 @@ internal sealed class RdpBitmap(FrameBuffer screen)
         for (int i = 0; i < count; i++)
             palette[i] = 0xff000000u | r.U8() | ((uint)r.U8() << 8) | ((uint)r.U8() << 16);
     }
-    internal void Update(ref Reader r)
+    internal bool Update(ref Reader r)
     {
         int count = r.U16();
         for (int i = 0; i < count; i++)
@@ -75,6 +75,7 @@ internal sealed class RdpBitmap(FrameBuffer screen)
             }
             finally { ArrayPool<uint>.Shared.Return(rgba); }
         }
+        return count != 0;
     }
     private uint Color(uint v, int bits)
     {

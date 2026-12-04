@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input.Platform;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -19,15 +20,17 @@ internal sealed partial class SessionWindow : Window
     private readonly CheckBox write = new() { Content = "允许远端修改共享文件" };
     private readonly CheckBox sound = new() { Content = "播放远端声音", IsChecked = true };
     private readonly CheckBox tls = new() { Content = "要求 VeNCrypt 证书加密" };
-    private readonly ComboBox resolution = new() { ItemsSource = new[] { "1280 × 800", "1600 × 900", "1920 × 1080", "2560 × 1440" }, SelectedIndex = 0 };
+    private readonly ComboBox resolution = new() { ItemsSource = new[] { "自动（本机屏幕像素）", "1280 × 800", "1600 × 900", "1920 × 1080", "2560 × 1440", "3840 × 2160", "4096 × 2160" }, SelectedIndex = 0 };
     private readonly SelectableTextBlock status = new() { TextWrapping = TextWrapping.Wrap, MaxWidth = 650 };
     private readonly TextBlock title = new() { FontSize = 17, FontWeight = FontWeight.SemiBold };
     private readonly Button connect = new() { Content = "连接", HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly Button disconnect = new() { Content = "断开", IsVisible = false };
+    private readonly Button zoom = new() { Content = "原始像素", IsVisible = false };
     private readonly Button sendFiles = new() { Content = "发送文件", IsVisible = false };
     private readonly TextBox vncDirectory = new() { PlaceholderText = "VNC 远端目标目录", Width = 185, IsVisible = false };
     private readonly Button saveFiles = new() { Content = "保存远端文件", IsVisible = false };
     private readonly ScreenView screen = new() { IsVisible = false };
+    private readonly ScrollViewer viewport;
     private readonly ScrollViewer setup;
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(16) };
     private readonly SoundPlayer player = new();
@@ -38,6 +41,8 @@ internal sealed partial class SessionWindow : Window
     private bool syncing, saving, closed;
     private long audioRetry;
     private long nextClipboard;
+    private WindowsFileClipboard? fileClipboard;
+    private long clipboardRevision = -1;
     internal SessionWindow(CertificateStore? certificates = null)
     {
         this.certificates = certificates ?? CertificateStore.ForCurrentUser();
@@ -71,18 +76,64 @@ internal sealed partial class SessionWindow : Window
         };
         tls.IsVisible = false;
         var bar = new DockPanel { Margin = new Thickness(18, 10) };
-        foreach (var action in new[] { disconnect,saveFiles,sendFiles }) { DockPanel.SetDock(action,Dock.Right); bar.Children.Add(action); }
+        foreach (var action in new[] { disconnect,zoom,saveFiles,sendFiles }) { DockPanel.SetDock(action,Dock.Right); bar.Children.Add(action); }
         DockPanel.SetDock(vncDirectory,Dock.Right); bar.Children.Add(vncDirectory);
         title.Text = "远程桌面"; bar.Children.Add(title);
         sendFiles.Click += async (_,_) => await PickFiles();
         saveFiles.Click += async (_,_) => await SaveRemoteFiles();
         var layout = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto") };
-        layout.Children.Add(bar); Grid.SetRow(setup, 1); layout.Children.Add(setup); Grid.SetRow(screen, 1); layout.Children.Add(screen);
+        viewport = new ScrollViewer { Content = screen, IsVisible = false,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
+        SetZoom(false);
+        zoom.Click += (_, _) => { SetZoom(!screen.NativePixels); screen.Focus(); };
+        ScalingChanged += (_, _) => screen.ShowNativePixels(screen.NativePixels);
+        layout.Children.Add(bar); Grid.SetRow(setup, 1); layout.Children.Add(setup); Grid.SetRow(viewport, 1); layout.Children.Add(viewport);
         status.Margin = new Thickness(16, 6); Grid.SetRow(status, 2); layout.Children.Add(status); Content = layout;
         connect.Click += async (_, _) => await Connect();
         disconnect.Click += (_, _) => connection?.Cancel();
         timer.Tick += (_, _) => Tick();
+        screen.PasteLocal = PasteLocal;
         Closed += (_, _) => { closed = true; timer.Stop(); connection?.Cancel(); player.Dispose(); };
+    }
+    private void SetZoom(bool native)
+    {
+        viewport.HorizontalScrollBarVisibility = viewport.VerticalScrollBarVisibility =
+            native ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
+        screen.ShowNativePixels(native);
+        zoom.Content = native ? "适应窗口" : "原始像素";
+    }
+    private async Task PasteLocal(RemoteSession active)
+    {
+        try
+        {
+            var board = Clipboard;
+            bool remoteSelection = OperatingSystem.IsWindows() && fileClipboard?.OwnsClipboard == true;
+            var files = !remoteSelection && board != null && active.CanPasteFiles ? await board.TryGetFilesAsync() : null;
+            if (session != active) return;
+            if (files is { Length: > 0 })
+            {
+                var paths = files.OfType<IStorageFile>().Select(f => f.TryGetLocalPath()).OfType<string>().Take(129).ToArray();
+                if (paths.Length is 0 or > 128) { status.Text = "请选择 1 至 128 个文件。"; return; }
+                lastFiles = string.Join('\0', paths); lastText = null;
+                active.Send(new(InputKind.PasteFiles, Files: paths.Select(LocalClipboardFile.FromFile).ToArray()));
+                return;
+            }
+            var text = remoteSelection || board == null ? null : await board.TryGetTextAsync();
+            if (session != active) return;
+            if (text != null)
+            {
+                if (text.Length > RemoteSession.MaxClipboardChars) { status.Text = "剪贴板文本过长。"; return; }
+                lastText = text; lastFiles = null; active.Send(new(InputKind.Paste, Text: text));
+            }
+            else
+            {
+                // Preserve native paste for formats available only on the remote desktop.
+                var key = Keyboard.Key("KeyV", "v", true);
+                var modifier = Keyboard.Key(active.ClipboardModifier, null, true);
+                active.Send(modifier); active.Send(key); active.Send(key with { Down = false }); active.Send(modifier with { Down = false });
+            }
+        }
+        catch (Exception e) { if (session == active) status.Text = "粘贴失败 · " + e.GetBaseException().Message; }
     }
     private static StackPanel Field(string name, Control value)
     {
@@ -101,7 +152,12 @@ internal sealed partial class SessionWindow : Window
             if (!RemoteEndpoint.TryParse(host.Text, fallbackPort, out var endpoint))
                 throw new ArgumentException("请输入主机名、IP 或 地址:端口，端口范围为 1 到 65535。");
             host.Text = endpoint.Host; port.Text = endpoint.Port.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            (int w, int h) = resolution.SelectedIndex switch { 1 => (1600, 900), 2 => (1920, 1080), 3 => (2560, 1440), _ => (1280, 800) };
+            var display = (Screens.ScreenFromWindow(this) ?? Screens.Primary)?.Bounds.Size ?? new PixelSize(1920, 1080);
+            (int w, int h) = resolution.SelectedIndex switch
+            {
+                1 => (1280, 800), 2 => (1600, 900), 3 => (1920, 1080), 4 => (2560, 1440),
+                5 => (3840, 2160), 6 => (4096, 2160), _ => DisplayRequest(display)
+            };
             var opts = new ConnectionOptions
             {
                 Protocol = protocol.SelectedIndex == 0 ? DesktopProtocol.Rdp : DesktopProtocol.Vnc,
@@ -162,19 +218,23 @@ internal sealed partial class SessionWindow : Window
                     }
                     await current.Ready;
                     lifetime.Token.ThrowIfCancellationRequested();
-                    setup.IsVisible = false; screen.Session = current; screen.IsVisible = true;
+                    setup.IsVisible = false; screen.Session = current; screen.IsVisible = viewport.IsVisible = zoom.IsVisible = true;
                     title.Text = $"{opts.Host}   ·   {opts.Protocol.ToString().ToUpperInvariant()}"; status.Text = saveError;
                     lastFiles = lastText = lastAudio = null; audioRetry = nextClipboard = 0; timer.Start(); screen.Focus();
                     await run; status.Text = "连接已断开。";
                 }
-                finally { timer.Stop(); session = null; }
+                finally
+                {
+                    timer.Stop(); session = null; clipboardRevision = -1;
+                    if (OperatingSystem.IsWindows()) { fileClipboard?.Dispose(); fileClipboard = null; }
+                }
             }
         }
         catch (OperationCanceledException) { status.Text = "连接已取消。"; }
         catch (Exception e) { status.Text = RemoteSession.FailureMessage(e); }
         finally
         {
-            timer.Stop(); screen.Reset(); screen.IsVisible = false; setup.IsVisible = setup.IsEnabled = true;
+            timer.Stop(); screen.Reset(); SetZoom(false); screen.IsVisible = viewport.IsVisible = zoom.IsVisible = false; setup.IsVisible = setup.IsEnabled = true;
             title.Text = "远程桌面"; disconnect.IsVisible = sendFiles.IsVisible = saveFiles.IsVisible = vncDirectory.IsVisible = false; vncDirectory.Text = "";
             if (saveError != null) status.Text += " " + saveError;
             connection = null; player.Dispose();
@@ -203,6 +263,12 @@ internal sealed partial class SessionWindow : Window
         }
         if (!syncing && Environment.TickCount64 >= nextClipboard) _ = SyncClipboard(s);
     }
+    internal static (int Width, int Height) DisplayRequest(PixelSize screen)
+    {
+        double scale = Math.Min(1, Math.Min(4096d / screen.Width, 2160d / screen.Height));
+        return (Math.Clamp((int)Math.Round(screen.Width * scale), 200, 4096),
+            Math.Clamp((int)Math.Round(screen.Height * scale), 200, 2160));
+    }
     private async Task SyncClipboard(RemoteSession s)
     {
         syncing = true; nextClipboard = Environment.TickCount64 + 350;
@@ -212,6 +278,16 @@ internal sealed partial class SessionWindow : Window
             var remote = s.TakeClipboard();
             if (remote != null)
             { await Clipboard.SetTextAsync(remote); lastText = remote; lastFiles = null; }
+            else if (OperatingSystem.IsWindows() && connection != null && s.RemoteFiles is { Items.Count: > 0 } selection &&
+                selection.Revision != clipboardRevision)
+            {
+                fileClipboard ??= new();
+                var offer = new ClipboardFileOffer(selection,
+                    (i, at, n, size, ct) => s.ReadRemoteFile(selection.Revision, i, at, n, size, ct),
+                    () => s.RemoteFiles?.Revision == selection.Revision, connection.Token);
+                if (fileClipboard.Publish(offer)) { clipboardRevision = selection.Revision; lastFiles = lastText = null; }
+            }
+            else if (OperatingSystem.IsWindows() && fileClipboard?.OwnsClipboard == true) return;
             else if (IsActive)
             {
                 var local = s.CanPasteFiles ? await Clipboard.TryGetFilesAsync() : null;

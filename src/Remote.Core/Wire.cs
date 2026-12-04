@@ -94,10 +94,13 @@ internal static class Transport
         stream.Write(frame);
     }
 
-    internal static (bool Fast, byte[] Body) ReadFrame(Stream stream, bool x224 = true)
+    internal static (bool Fast, byte[] Body) ReadFrame(Stream stream, bool x224 = true) => ReadFrame(stream, out _, x224);
+
+    internal static (bool Fast, byte[] Body) ReadFrame(Stream stream, out byte first, bool x224 = true)
     {
         Span<byte> header = stackalloc byte[4];
         stream.ReadExactly(header[..2]);
+        first = header[0];
         if (header[0] != 3)
         {
             if ((header[0] & 0xc3) != 0) throw new InvalidDataException("无效的快速路径头。");

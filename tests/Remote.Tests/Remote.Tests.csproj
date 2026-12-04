@@ -7,6 +7,7 @@
     <ProjectReference Include="../../src/Remote.Core/Remote.Core.csproj" />
     <ProjectReference Include="../../src/Remote.Web/Remote.Web.csproj" />
     <ProjectReference Include="../../src/Remote.Desktop/Remote.Desktop.csproj" />
+    <ProjectReference Include="../../src/Remote.Host/Remote.Host.csproj" />
     <PackageReference Include="Lemutec.RemoteViewing" Version="1.2.1" PrivateAssets="all" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.0.1" />
     <PackageReference Include="xunit" Version="2.9.3" />

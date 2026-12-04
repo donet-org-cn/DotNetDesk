@@ -54,7 +54,7 @@ internal static class RdpNegotiation
         }
         return w.Encode();
     }
-    private static void Domain(AsnWriter w, int channels, int users, int tokens, int pdu)
+    internal static void Domain(AsnWriter w, int channels, int users, int tokens, int pdu)
     {
         using (w.PushSequence())
             foreach (var n in new[] { channels, users, tokens, 1, 0, 1, pdu, 2 }) w.WriteInteger(n);
@@ -144,14 +144,8 @@ internal static class RdpNegotiation
         var g = new Packet();
         g.U16(1); g.U16(3); g.U16(0x200); g.Zero(4); g.U16(0x405); g.Zero(8);
         Add(1, g);
-        var b = new Packet();
-        foreach (int n in new[] { depth, 1, 1, 1, width, height, 0, 1, 1, 0x0800, 1, 0 }) b.U16(n);
-        Add(2, b);
-        var order = new Packet();
-        order.Zero(20); order.U16(1); order.U16(20); order.U16(0); order.U16(1);
-        // NEGOTIATEORDERSUPPORT and ZEROBOUNDSDELTASSUPPORT are mandatory even for bitmap-only clients.
-        order.U16(0); order.U16(0x2a); order.Zero(32); order.Zero(12); order.Zero(8);
-        Add(3, order);
+        Add(2, BitmapCapabilities(width, height, depth));
+        Add(3, BitmapOnlyOrders());
         // Both revisions have a 36-byte payload. Zero entries and no MemBlt orders select bitmap updates.
         var cache = new Packet(); cache.Zero(36); Add(cacheV2 ? 19 : 4, cache);
         var pointer = new Packet(); pointer.U16(1); pointer.U16(20); pointer.U16(20); Add(8, pointer);
@@ -171,5 +165,20 @@ internal static class RdpNegotiation
             var fragments = new Packet(); fragments.U32(FragmentBufferSize); Add(26, fragments);
         }
         var all = new Packet(); all.U16(count); all.U16(0); all.Bytes(caps.Array()); return all.Array();
+    }
+
+    internal static Packet BitmapCapabilities(int width, int height, int depth)
+    {
+        var b = new Packet();
+        foreach (int n in new[] { depth, 1, 1, 1, width, height, 0, 1, 1, 0x0800, 1, 0 }) b.U16(n);
+        return b;
+    }
+
+    internal static Packet BitmapOnlyOrders()
+    {
+        var order = new Packet();
+        order.Zero(20); order.U16(1); order.U16(20); order.U16(0); order.U16(1);
+        order.U16(0); order.U16(0x2a); order.Zero(32); order.Zero(12); order.Zero(8);
+        return order;
     }
 }

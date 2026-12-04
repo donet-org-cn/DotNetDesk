@@ -44,6 +44,8 @@ internal static class Gateway
         foreach (string entry in entries)
             if (RemoteEndpoint.TryParse(entry, null, out var endpoint)) yield return endpoint;
     }
+    internal static bool AllowsTarget(string[] entries, RemoteEndpoint endpoint) =>
+        entries.Length == 0 || entries.Any(entry => entry?.Trim() == "*") || ConfiguredTargets(entries).Contains(endpoint);
     internal static void MapSessions(WebApplication app)
     {
         var slots = new SemaphoreSlim(8);
@@ -137,7 +139,7 @@ internal static class Gateway
                 failureCode = "invalid_target";
                 throw new InvalidDataException("目标地址格式无效。可填写主机名、IP、主机:端口或 [IPv6]:端口，端口范围为 1 到 65535。");
             }
-            if (targets.Length != 0 && !ConfiguredTargets(targets).Contains(endpoint))
+            if (!AllowsTarget(targets, endpoint))
             {
                 failureCode = "target_not_allowed";
                 throw new UnauthorizedAccessException($"网关未配置目标 {endpoint}。请核对主机和端口，或由管理员将此地址加入 Gateway:AllowedTargets。");

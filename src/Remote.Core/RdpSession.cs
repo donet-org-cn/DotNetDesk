@@ -18,6 +18,7 @@ internal sealed class RdpSession : RemoteSession
     private int fastType = -1, global, user;
     private uint share;
     private volatile bool active;
+    private bool receivedBitmap, loggedOn, assistanceHost;
     internal RdpSession(ConnectionOptions options) : base(options)
     {
         clipboard = new(b => ChannelSend("cliprdr", b), ClipboardReceived);
@@ -141,7 +142,12 @@ internal sealed class RdpSession : RemoteSession
                     if ((compression & 32) != 0) throw new InvalidDataException("服务端启用了未协商的批量压缩。");
                     if (kind == 2) Graphics(ref p);
                     else if (kind == 27) pointers.Slow(ref p);
-                    else if (kind == 40) { active = true; ConnectionStage = "远程会话传输"; }
+                    else if (kind == 38 && p.Left >= 4 && p.U32() <= 2) loggedOn = true;
+                    else if (kind == 40)
+                    {
+                        active = true;
+                        ConnectionStage = receivedBitmap ? "远程会话传输" : "桌面已激活，等待首帧";
+                    }
                     else if (kind == 47 && p.U32() is uint code && code != 0)
                         throw new IOException($"{DescribeDisconnect(code)}（0x{code:X8}，{ConnectionStage}）。");
                     break;
@@ -149,10 +155,19 @@ internal sealed class RdpSession : RemoteSession
             }
         }
     }
+    private protected override string UnexpectedDisconnect()
+    {
+        if (!active || !loggedOn || receivedBitmap) return base.UnexpectedDisconnect();
+        const string reason = "连接中断，对端已确认登录，随后关闭了连接，未返回协议错误码";
+        return assistanceHost ? reason + "。若 Remote.Host 在外层 mstsc 中运行，请还原该窗口。要关闭它，可在被控端选择“立即切换并断开 mstsc”" : reason;
+    }
     private static string DescribeDisconnect(uint code) => code switch
     {
         1 => "远端管理员断开了会话", 2 => "远端管理员注销了会话",
         3 => "会话达到空闲时限", 4 => "会话达到登录时限", 5 => "另一个连接替换了此会话",
+        7 => "服务器拒绝了连接，请核对远端访问权限，或确认被控端已允许协助",
+        9 => "服务端拒绝访问桌面。使用 Remote.Host 时，请确认桌面已解锁。若外层 mstsc 已关闭，可用原 Windows 账户重新登录并在被控端切换到物理屏幕",
+        0x112f => "服务端图形子系统无法继续提供画面。使用 Remote.Host 时可在被控端窗口查看具体原因",
         0x10d4 => "服务器拒绝了桌面激活报文中的共享标识", 0x10d5 => "服务器拒绝了桌面激活报文中的发起者标识",
         0x10e7 or 0x10e8 => "服务器拒绝了能力集的报文长度", 0x10e9 => "服务器未收到可用的指针缓存配置",
         0x10ea => "服务器拒绝了客户端在 Confirm Active 中提交的 RDP 能力集",
@@ -161,7 +176,9 @@ internal sealed class RdpSession : RemoteSession
     private void Demand(ref Reader p, int source)
     {
         ConnectionStage = "桌面能力协商与激活";
-        share = p.U32(); int descriptor = p.U16(), capLength = p.U16(); p.Take(descriptor);
+        share = p.U32(); int descriptor = p.U16(), capLength = p.U16();
+        assistanceHost = p.Take(descriptor).SequenceEqual("DotNetDesk\0"u8);
+        receivedBitmap = loggedOn = false;
         var caps = new Reader(p.Take(capLength)); int count = caps.U16(); caps.U16();
         int w = Options.Width, h = Options.Height, depth = 16;
         bool cacheV2 = false, multifragment = false;
@@ -196,7 +213,13 @@ internal sealed class RdpSession : RemoteSession
         switch (r.U16())
         {
             case 0: r.U16(); if (r.U16() != 0) throw new InvalidDataException("服务器发送了未协商的绘图指令。"); break;
-            case 1: bitmaps.Update(ref r); break;
+            case 1:
+                if (bitmaps.Update(ref r) && !receivedBitmap)
+                {
+                    receivedBitmap = true;
+                    if (active) ConnectionStage = "远程会话传输";
+                }
+                break;
             case 2: bitmaps.SetPalette(ref r); break;
         }
     }

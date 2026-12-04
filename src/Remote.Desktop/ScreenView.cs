@@ -16,10 +16,23 @@ internal sealed class ScreenView : Control
     private readonly Dictionary<PhysicalKey, RemoteInput> pressed = [];
     private readonly HashSet<int> buttons = [];
     private (int X, int Y) last;
+    private readonly HashSet<PhysicalKey> clipboardKeys = [];
+    private readonly HashSet<PhysicalKey> suspendedModifiers = [];
+    internal Func<RemoteSession, Task>? PasteLocal;
     internal RemoteSession? Session;
+    internal bool NativePixels { get; private set; }
+    internal void ShowNativePixels(bool native)
+    {
+        NativePixels = native;
+        double dpi = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1;
+        MinWidth = native && image != null ? image.PixelSize.Width / dpi : 0;
+        MinHeight = native && image != null ? image.PixelSize.Height / dpi : 0;
+        InvalidateVisual();
+    }
     internal ScreenView()
     {
         Focusable = true;
+        RenderOptions.SetBitmapInterpolationMode(this, BitmapInterpolationMode.HighQuality);
         LostFocus += (_, _) => ReleaseInputs();
         PointerCaptureLost += (_, _) => ReleaseButtons();
     }
@@ -27,9 +40,10 @@ internal sealed class ScreenView : Control
     {
         if (image == null || Bounds.Width <= 0 || Bounds.Height <= 0) return default;
         var sz = image.PixelSize;
-        double scale = Math.Min(Bounds.Width / sz.Width, Bounds.Height / sz.Height);
-        double w = sz.Width * scale, h = sz.Height * scale;
-        return new((Bounds.Width - w) / 2, (Bounds.Height - h) / 2, w, h);
+        double dpi = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1;
+        double scale = Math.Min(1 / dpi, Math.Min(Bounds.Width / sz.Width, Bounds.Height / sz.Height));
+        double w = Math.Round(sz.Width * scale * dpi) / dpi, h = Math.Round(sz.Height * scale * dpi) / dpi;
+        return new(Math.Round((Bounds.Width - w) * dpi / 2) / dpi, Math.Round((Bounds.Height - h) * dpi / 2) / dpi, w, h);
     }
     internal unsafe void Paint(FramePatch patch)
     {
@@ -38,6 +52,7 @@ internal sealed class ScreenView : Control
         {
             image?.Dispose();
             image = new WriteableBitmap(size, new Vector(96, 96), PixelFormat.Rgba8888, AlphaFormat.Opaque);
+            ShowNativePixels(NativePixels);
         }
         using (var fb = image.Lock())
             for (int y = 0; y < patch.Area.Height; y++)
@@ -91,6 +106,7 @@ internal sealed class ScreenView : Control
         if (!Locate(e)) return;
         Focus(); int b = Button(e.GetCurrentPoint(this).Properties.PointerUpdateKind);
         if (b < 0) return;
+        RestoreModifiers();
         buttons.Add(b); e.Pointer.Capture(this);
         Send(new(InputKind.Button, last.X, last.Y, b, true)); e.Handled = true;
     }
@@ -109,25 +125,59 @@ internal sealed class ScreenView : Control
     };
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
     {
-        if (Locate(e) && e.Delta.Y != 0) Send(new(InputKind.Wheel, last.X, last.Y, (int)Math.Clamp(e.Delta.Y * 120, -255, 255)));
+        if (Locate(e) && e.Delta.Y != 0)
+        { RestoreModifiers(); Send(new(InputKind.Wheel, last.X, last.Y, (int)Math.Clamp(e.Delta.Y * 120, -255, 255))); }
         e.Handled = true;
     }
     protected override void OnKeyDown(KeyEventArgs e)
     {
+        var shortcut = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
+        if (e.PhysicalKey is PhysicalKey.C or PhysicalKey.X or PhysicalKey.V && e.KeyModifiers == shortcut &&
+            Session is { } session && PasteLocal != null)
+        {
+            e.Handled = true;
+            if (!clipboardKeys.Add(e.PhysicalKey)) return;
+            // The protocol sends the target OS's complete shortcut. Release the physical modifier
+            // first and restore it on the next ordinary chord if the user is still holding it.
+            foreach (var (physical, modifier) in pressed)
+                if (physical is PhysicalKey.ControlLeft or PhysicalKey.ControlRight or PhysicalKey.MetaLeft or PhysicalKey.MetaRight &&
+                    suspendedModifiers.Add(physical)) Send(modifier with { Down = false });
+            if (e.PhysicalKey == PhysicalKey.V) _ = PasteLocal(session);
+            else Send(new(e.PhysicalKey == PhysicalKey.C ? InputKind.Copy : InputKind.Cut));
+            return;
+        }
+        RestoreModifiers();
         string code = e.PhysicalKey.ToString();
         if (code.Length == 1) code = "Key" + code;
         var key = Keyboard.Key(code, e.KeySymbol, true);
         if (key.Code != 0 || key.Keysym != 0) { pressed[e.PhysicalKey] = key; Send(key); e.Handled = true; }
     }
     protected override void OnKeyUp(KeyEventArgs e)
-    { if (pressed.Remove(e.PhysicalKey, out var key)) { Send(key with { Down = false }); e.Handled = true; } }
+    {
+        if (clipboardKeys.Remove(e.PhysicalKey)) { e.Handled = true; return; }
+        if (pressed.Remove(e.PhysicalKey, out var key))
+        {
+            if (!suspendedModifiers.Remove(e.PhysicalKey)) Send(key with { Down = false });
+            e.Handled = true;
+        }
+    }
+    private void RestoreModifiers()
+    {
+        foreach (var physical in suspendedModifiers) Send(pressed[physical]);
+        suspendedModifiers.Clear();
+    }
     private void ReleaseButtons()
     { foreach (int b in buttons) Send(new(InputKind.Button, last.X, last.Y, b)); buttons.Clear(); }
     private void ReleaseInputs()
-    { foreach (var key in pressed.Values) Send(key with { Down = false }); pressed.Clear(); ReleaseButtons(); }
+    {
+        foreach (var (physical, key) in pressed)
+            if (!suspendedModifiers.Contains(physical)) Send(key with { Down = false });
+        clipboardKeys.Clear(); suspendedModifiers.Clear(); pressed.Clear(); ReleaseButtons();
+    }
     internal void Reset()
     {
         ReleaseInputs(); Session = null; image?.Dispose(); image = null;
+        ShowNativePixels(false);
         Cursor = null; pointerCursor?.Dispose(); pointerCursor = null; pointerBitmap?.Dispose(); pointerBitmap = null;
         InvalidateVisual();
     }

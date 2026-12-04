@@ -86,8 +86,7 @@ internal sealed class DriveChannel : IDisposable
             else switch (op)
                 {
                     case 2:
-                        handles.Remove(id); h.Dispose();
-                        if (h.Delete) { CheckLinks(h.Path); if (h.Directory) Directory.Delete(h.Path); else File.Delete(h.Path); }
+                        handles.Remove(id); CloseHandle(h);
                         output.Zero(5); break;
                     case 3:
                         int length = IoLength(r.U32()); long offset = r.I64();
@@ -314,5 +313,15 @@ internal sealed class DriveChannel : IDisposable
         }
         o.U32((uint)length);
     }
-    public void Dispose() { foreach (var h in handles.Values) h.Dispose(); handles.Clear(); }
+    private static void CloseHandle(Handle h)
+    {
+        h.Dispose();
+        if (h.Delete) { CheckLinks(h.Path); if (h.Directory) Directory.Delete(h.Path); else File.Delete(h.Path); }
+    }
+    public void Dispose()
+    {
+        foreach (var h in handles.Values)
+            try { CloseHandle(h); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        handles.Clear();
+    }
 }

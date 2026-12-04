@@ -13,6 +13,9 @@ const clipboard = createBrowserClipboard({canvas,stage,send,releaseModifiers,ope
   session:() => !stage.hidden && socket?.readyState === WebSocket.OPEN ? socket : null});
 const transfers = createDeskTransfers({canvas,stage,send,openDialog,closeDialog,notice:clipboard.notice});
 let muted = false;
+let resumingAudio, retryAudioAt = 0, pendingAudioBytes = 0;
+const pendingAudio = [], scheduledAudio = new Set();
+const maxPendingAudioAgeMs = 1500;
 const protocol = () => document.querySelector("input[name=protocol]:checked").value;
 let tokenRequired = false, gatewayAllowed = true;
 if (typeof window.fetch === "function") fetch("/gateway-info", {cache:"no-store"}).then(r => r.ok ? r.json() : null).then(info => {
@@ -48,14 +51,54 @@ function closeDialog(dialog) {
 function progress(label) {
   $("status").textContent = label; $("go-label").textContent = label;
 }
-function startAudio() {
+function stopScheduledAudio() {
+  for (const source of scheduledAudio) {
+    source.onended = null;
+    try { source.stop(); } catch { /* already ended */ }
+    source.disconnect();
+  }
+  scheduledAudio.clear(); nextAudio = 0;
+}
+function clearPendingAudio() { pendingAudio.length = 0; pendingAudioBytes = 0; }
+function flushPendingAudio(context) {
+  if (!pendingAudio.length || context !== audio || muted || context.state !== "running") return;
+  const cutoff = performance.now() - maxPendingAudioAgeMs;
+  for (const packet of pendingAudio) if (packet.at >= cutoff) scheduleAudio(packet.data);
+  clearPendingAudio();
+}
+function startAudio(gesture = true) {
   if (!$("audio").checked || muted) return;
   const Audio = window.AudioContext || window.webkitAudioContext;
-  if (!Audio) { audioState(); return; }
+  if (!Audio) { retryAudioAt = performance.now() + 1000; audioState(); return; }
   try {
-    if (!audio) { audio = new Audio(); audio.onstatechange = audioState; }
-    if (audio.state !== "running" && audio.resume) Promise.resolve(audio.resume()).then(audioState,audioState);
-  } catch { audio = null; }
+    if (!audio || audio.state === "closed") {
+      audio = new Audio();
+      const context = audio;
+      context.onstatechange = () => {
+        if (audio !== context) return;
+        if (context.state === "running") { retryAudioAt = 0; flushPendingAudio(context); }
+        else {
+          stopScheduledAudio();
+          if (context.state === "closed") { resumingAudio = null; retryAudioAt = 0; }
+        }
+        audioState();
+      };
+    }
+    const context = audio;
+    if (context.state === "running") flushPendingAudio(context);
+    else if (context.resume && (gesture || (!resumingAudio && performance.now() >= retryAudioAt))) {
+      retryAudioAt = performance.now() + 1000;
+      const attempt = resumingAudio = Promise.resolve(context.resume());
+      const finish = () => {
+        if (resumingAudio === attempt) resumingAudio = null;
+        if (audio === context) {
+          if (context.state === "running") retryAudioAt = 0;
+          flushPendingAudio(context); audioState();
+        }
+      };
+      attempt.then(finish,finish);
+    }
+  } catch { retryAudioAt = performance.now() + 1000; }
   audioState();
 }
 function audioState() {
@@ -67,12 +110,15 @@ function audioState() {
 }
 $("audio-toggle").onclick = () => {
   if (!muted && audio?.state === "running") {
-    muted = true; nextAudio = 0; audio.suspend().catch(audioState); audioState();
+    muted = true; clearPendingAudio(); stopScheduledAudio(); audio.suspend().catch(audioState); audioState();
   } else { muted = false; startAudio(); }
 };
 for (const kind of ["pointerdown","keydown"]) stage.addEventListener(kind,() => {
   if (!stage.hidden && !muted && audio?.state !== "running") startAudio();
 },{capture:true});
+document.addEventListener("visibilitychange",() => {
+  if (!document.hidden && !stage.hidden && audio?.state !== "running") startAudio(false);
+});
 document.querySelectorAll("input[name=protocol]").forEach(el => el.onchange = () => {
   const rdp = protocol() === "rdp"; $("port").value = rdp ? 3389 : 5900;
   $("user").placeholder = rdp ? "计算机名\\用户名 或 域\\用户名" : "用户名";
@@ -92,8 +138,9 @@ function reset() {
   keys.clear(); heldModifiers.clear(); buttons.clear(); cancelAnimationFrame(animation); animation = 0; queuedMove = null;
   canvas.width = canvas.height = 1; clipboard.reset(); transfers.reset();
   closeDialog($("clipboard"));
+  clearPendingAudio(); stopScheduledAudio();
   if (audio && audio.close) { try { Promise.resolve(audio.close()).catch(() => {}); } catch { /* device removed */ } }
-  audio = null; nextAudio = 0; muted = false;
+  audio = null; resumingAudio = null; retryAudioAt = 0; muted = false;
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   view(false); $("go").disabled = false; $("go-label").textContent = "连接"; $("end").hidden = true; $("status").textContent = "未连接";
 }
@@ -118,7 +165,7 @@ $("connect").onsubmit = e => {
   }
   say(""); $("go").disabled = true; $("end").hidden = false;
   progress("正在连接网关…"); startAudio();
-  const [width,height] = $("size").value.split(" × ").map(Number);
+  const [width,height] = sessionSize($("size").value);
   const command = {type:"connect",protocol:protocol(),host:$("host").value.trim(),port:+$("port").value,
     user:$("user").value,password:$("password").value,pin:$("pin").value.trim(),
     tls:protocol() === "vnc" && $("tls").checked,audio:$("audio").checked,files:true,motion:$("quality").value==="motion",width,height,certificatePrompt:true,legacyPrompt:true};
@@ -281,16 +328,32 @@ function updateCursor(data) {
     setCursor("url(" + url + ") " + x + " " + y + ", default",url);
   });
 }
+function sessionSize(value) {
+  if (value !== "auto") return value.split(" × ").map(Number);
+  const dpi = window.devicePixelRatio || 1;
+  const w = (window.screen.width || window.innerWidth) * dpi, h = (window.screen.height || window.innerHeight) * dpi;
+  const scale = Math.min(1, 4096 / w, 2160 / h);
+  return [Math.max(200, Math.round(w * scale)), Math.max(200, Math.round(h * scale))];
+}
 function fit() {
   if (stage.hidden) return;
-  const scale = Math.min(stage.clientWidth / canvas.width, stage.clientHeight / canvas.height);
+  const scale = Math.min(1 / (window.devicePixelRatio || 1), stage.clientWidth / canvas.width, stage.clientHeight / canvas.height);
   canvas.style.width = Math.floor(canvas.width * scale) + "px";
   canvas.style.height = Math.floor(canvas.height * scale) + "px";
 }
 if (window.ResizeObserver) new ResizeObserver(fit).observe(stage);
 else window.addEventListener("resize", fit);
 function play(d) {
-  if (!audio || muted || audio.state !== "running" || d.byteLength < 7) return;
+  if (muted || !$("audio").checked || d.byteLength < 7) return;
+  if (audio?.state === "running") { flushPendingAudio(audio); scheduleAudio(d); return; }
+  // Keep a brief alert while the browser reopens the device. Drop stale audio if it requires a gesture.
+  const now = performance.now();
+  pendingAudio.push({data:d,at:now}); pendingAudioBytes += d.byteLength;
+  while (pendingAudio.length && (now - pendingAudio[0].at > maxPendingAudioAgeMs || pendingAudio.length > 16 || pendingAudioBytes > 1024*1024+7))
+    pendingAudioBytes -= pendingAudio.shift().data.byteLength;
+  if (!resumingAudio && now >= retryAudioAt) startAudio(false);
+}
+function scheduleAudio(d) {
   const rate = d.getUint32(1,true), ch = d.getUint8(5), bits = d.getUint8(6);
   if ((ch !== 1 && ch !== 2) || (bits !== 8 && bits !== 16) || rate < 8000 || rate > 192000) return;
   const count = (d.byteLength - 7) / (ch * bits / 8); if (!count || !Number.isInteger(count)) return;
@@ -304,6 +367,8 @@ function play(d) {
     }
   }
   const source = audio.createBufferSource(); source.buffer = buffer; source.connect(audio.destination);
+  scheduledAudio.add(source);
+  source.onended = () => { scheduledAudio.delete(source); source.disconnect(); };
   if (nextAudio < audio.currentTime || !nextAudio) nextAudio = audio.currentTime + .045;
   source.start(nextAudio); nextAudio += buffer.duration;
 }

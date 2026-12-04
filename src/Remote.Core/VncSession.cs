@@ -110,7 +110,7 @@ internal sealed class VncSession : RemoteSession
         Write(enc.Array());
         decoder = new(input, Screen);
         if (Options.Audio) SetAudioStatus("VNC 服务端尚未提供 QEMU 声音扩展");
-        RequestUpdate(false); Activated();
+        RequestUpdate(false); ConnectionStage = "远程会话传输"; Activated();
     }
     private int TightSecurity()
     {

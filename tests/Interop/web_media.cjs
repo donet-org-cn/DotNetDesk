@@ -68,8 +68,29 @@ module.exports = async function webMedia(browser,base,fixture) {
     await page.locator("#media").click();
     for(let i=0;i<80 && !fixture.tone();i++) await delay(30);
     await page.waitForFunction(() => window.mediaProbe.peak > .1);
+    // A system interruption leaves the user's playback switch on. A single sound
+    // after idle must reach the output even if no further packets or clicks follow.
+    await delay(650);
+    await page.evaluate(async () => {
+      const context = window.mediaProbe.analyser.context;
+      await context.suspend(); window.mediaProbe.peak = 0;
+      const resume = context.resume.bind(context);
+      context.resume = async () => {
+        delete context.resume;
+        await new Promise(resolve => setTimeout(resolve,450)); return resume();
+      };
+    });
+    assert.ok(fixture.tone());
+    await page.waitForFunction(() => window.mediaProbe.analyser.context.state === "running" && window.mediaProbe.peak > .1, null, {timeout:4000});
     await page.locator("#audio-toggle").click(); await page.waitForFunction(() => document.querySelector("#audio-state").textContent.includes("静音"));
+    await page.evaluate(() => { window.mediaProbe.peak = 0; });
+    const scheduled = await page.evaluate(() => window.mediaProbe.started);
+    assert.ok(fixture.tone()); await delay(650);
+    assert.equal(await page.evaluate(() => window.mediaProbe.started), scheduled);
     await page.locator("#audio-toggle").click(); await page.waitForFunction(() => document.querySelector("#audio-state").textContent.includes("已开启"));
+    assert.equal(await page.evaluate(() => window.mediaProbe.started), scheduled);
+    assert.ok(fixture.tone());
+    await page.waitForFunction(previous => window.mediaProbe.started > previous && window.mediaProbe.peak > .1, scheduled);
     await page.locator("#transfer-close").click();
     step = "browser file drop";
     await page.locator("#stage").evaluate((stage,length) => {

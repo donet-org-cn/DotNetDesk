@@ -7,6 +7,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using Remote.Core;
+using Remote.Host;
 using Xunit;
 
 namespace Remote.Tests;
@@ -100,6 +101,50 @@ public class RdpSessionTests
             if (type == 26) Assert.Equal(8u * 1024 * 1024, BinaryPrimitives.ReadUInt32LittleEndian(body));
         }
         Assert.Empty(lengths); Assert.Equal(0, share.Left);
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task ReportsWhetherThePeerConfirmedLogonAndSentAnyDesktopPixels(bool logon, bool bitmap)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var listener = new TcpListener(IPAddress.Loopback, 0); listener.Start();
+        var identity = new HostIdentity(IPAddress.Loopback);
+        var server = Task.Run(async () =>
+        {
+            using var peer = await listener.AcceptTcpClientAsync(timeout.Token);
+            using var abort = timeout.Token.Register(peer.Dispose);
+            using var network = peer.GetStream();
+            uint offered = HostRdpWire.SelectTls(network);
+            using var tls = identity.Accept(network);
+            var wire = new HostRdpWire(tls);
+            wire.Exchange(offered);
+            Assert.Equal(InvitationState.Accepted, wire.Authenticate(_ => true));
+            wire.License(); wire.Demand(320, 240, 32);
+            CheckConfirmActive(wire.Read().Body, false);
+            for (int i = 0; i < 4; i++) wire.Read();
+            wire.Data(40, [0, 0, 0, 0, 3, 0, 4, 0]);
+            if (logon) wire.Logon();
+            if (bitmap)
+            {
+                var tile = new Packet();
+                foreach (int n in new[] { 1, 1, 0, 0, 0, 0, 1, 1, 32, 0, 4 }) tile.U16(n);
+                tile.U32(0x00112233); wire.Data(2, tile.Array());
+            }
+        });
+        await using var client = RemoteSession.Create(new()
+        {
+            Host = "127.0.0.1", Port = ((IPEndPoint)listener.LocalEndpoint).Port, Width = 320, Height = 240,
+            CertificateSha256 = identity.Fingerprint, User = "share", Password = "test", Audio = false
+        });
+        var run = client.RunAsync(timeout.Token);
+        await server.WaitAsync(timeout.Token);
+        var error = await Assert.ThrowsAnyAsync<IOException>(() => run);
+        Assert.Contains(bitmap ? "远程会话传输" : "等待首帧", error.Message);
+        Assert.Equal(logon && !bitmap, error.Message.Contains("已确认登录"));
+        Assert.Equal(logon && !bitmap, error.Message.Contains("外层 mstsc"));
     }
     [Theory]
     [InlineData(false, false, false, false)]

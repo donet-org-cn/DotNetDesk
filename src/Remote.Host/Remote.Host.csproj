@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../Remote.Core/Remote.Core.csproj" />
+    <PackageReference Include="SimdSkia.Avalonia.Desktop" Version="0.1.16" />
+    <PackageReference Include="Avalonia" Version="[12.1.6]" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="[12.1.6]" />
+    <InternalsVisibleTo Include="Remote.Tests" />
+    <EmbeddedResource Include="Invitation.png" />
+    <Content Include="../../LICENSE" Link="LICENSE" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

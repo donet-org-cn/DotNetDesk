@@ -26,15 +26,65 @@ internal sealed class ChannelFragments
 
 internal sealed partial class ClipboardChannel(Action<byte[]> send, Action<string> receive)
 {
+    internal delegate void LoginPaste(ReadOnlySpan<byte> utf16);
+    private LoginPaste? loginPaste;
+    private uint loginFormat;
+    private bool waitingForLoginOffer;
     private readonly object gate = new();
     private string ownText = "";
     private bool hasText;
     private bool ready, longNames, pending, replaced;
+    private bool server, allowHostFiles;
     private uint requestedFormat, nextFormat;
     // Format list responses have no request ID. They acknowledge advertisements in wire order.
     private long sentLists, acknowledgedLists, pasteList;
     private TaskCompletionSource<bool>? pasteAcknowledged;
     private TaskCompletionSource? pasteRead;
+    internal bool WaitingForRemoteData { get { lock (gate) return pending; } }
+    internal void StartServer(bool files, LoginPaste? onLoginPaste = null)
+    {
+        lock (gate)
+        {
+            server = true; allowHostFiles = files; loginPaste = onLoginPaste;
+            Capabilities(files ? 14u : 2u);
+            Message(1, 0, []);
+        }
+    }
+
+    internal bool RequestLoginPaste()
+    {
+        lock (gate)
+        {
+            if (loginPaste == null) return false;
+            if (pending || waitingForLoginOffer) return true;
+            if (loginFormat != 0) { Request(loginFormat); return true; }
+            return waitingForLoginOffer = !ready;
+        }
+    }
+
+    internal void FinishLogin()
+    {
+        lock (gate)
+        {
+            loginPaste = null; waitingForLoginOffer = false; loginFormat = 0;
+            if (pending) { replaced = true; nextFormat = 0; }
+        }
+    }
+
+    private void Capabilities(uint features)
+    {
+        var caps = new Packet(); caps.U16(1); caps.U16(0); caps.U16(1); caps.U16(12);
+        caps.U32(2); caps.U32(features); Message(7, 0, caps.Array());
+    }
+
+    internal void ClearOffer()
+    {
+        lock (gate)
+        {
+            ReplacingRemoteSelection(); ownText = ""; hasText = false; ownFiles = [];
+            if (ready) Advertise();
+        }
+    }
     internal void Offer(string text)
     {
         lock (gate) { ReplacingRemoteSelection(); ownFiles = []; ownText = text; hasText = true; if (ready) Advertise(); }
@@ -107,15 +157,17 @@ internal sealed partial class ClipboardChannel(Action<byte[]> send, Action<strin
                         if (cap == 1)
                         {
                             part.U32(); uint bits = part.U32(); longNames = (bits & 2) != 0;
-                            fileStreaming = (bits & 4) != 0; lockSupported = fileStreaming && (bits & 16) != 0;
+                            fileStreaming = (!server || allowHostFiles) && (bits & 4) != 0;
+                            lockSupported = !server && fileStreaming && (bits & 16) != 0;
                         }
                     }
                     break;
-                case 1:
-                    var caps = new Packet(); caps.U16(1); caps.U16(0); caps.U16(1); caps.U16(12);
-                    caps.U32(2); caps.U32((longNames ? 2u : 0u) | (fileStreaming ? 12u : 0u) | (lockSupported ? 16u : 0u)); Message(7, 0, caps.Array());
+                case 1 when !server:
+                    Capabilities((longNames ? 2u : 0u) | (fileStreaming ? 12u : 0u) | (lockSupported ? 16u : 0u));
                     ready = true; Advertise(); break;
                 case 2:
+                    bool initializing = server && !ready;
+                    if (server) ready = true;
                     InvalidateFiles();
                     uint selected = 0;
                     while (data.Left > 0)
@@ -128,10 +180,22 @@ internal sealed partial class ClipboardChannel(Action<byte[]> send, Action<strin
                             name = chars.ToString();
                         }
                         else name = ((flags & 4) != 0 ? Encoding.ASCII : Encoding.Unicode).GetString(data.Take(32)).TrimEnd('\0');
-                        if (fileStreaming && name == DescriptorName) selected = id;
+                        if (loginPaste == null && fileStreaming && name == DescriptorName) selected = id;
                         else if (selected == 0 && id == 13) selected = id;
                     }
                     Message(3, 1, []);
+                    if (loginPaste != null)
+                    {
+                        loginFormat = selected;
+                        if (pending) { replaced = true; nextFormat = selected; }
+                        else if (waitingForLoginOffer)
+                        {
+                            waitingForLoginOffer = false;
+                            if (selected != 0) Request(selected); else loginPaste([]);
+                        }
+                        break;
+                    }
+                    if (initializing && selected == 0 && (hasText || ownFiles.Count > 0)) Advertise();
                     if (pending) { replaced = true; nextFormat = selected; }
                     else if (selected != 0) Request(selected);
                     break;
@@ -155,7 +219,14 @@ internal sealed partial class ClipboardChannel(Action<byte[]> send, Action<strin
                     if (replaced)
                     {
                         replaced = false;
-                        if (nextFormat != 0) Request(nextFormat);
+                        if (nextFormat != 0) Request(nextFormat); else loginPaste?.Invoke([]);
+                    }
+                    else if (loginPaste != null)
+                    {
+                        var value = data.End();
+                        int end = (flags & 3) == 1 && (value.Length & 1) == 0
+                            ? System.Runtime.InteropServices.MemoryMarshal.Cast<byte, char>(value).IndexOf('\0') : -1;
+                        loginPaste(end >= 0 ? value[..(2 * end)] : []);
                     }
                     else if ((flags & 1) != 0)
                     {

@@ -46,6 +46,21 @@ public class GatewayTests
     public void RejectsMalformedOrAmbiguousEndpoints(string address, int? port) =>
         Assert.False(RemoteEndpoint.TryParse(address, port, out _));
     [Theory]
+    [InlineData("192.0.2.17:3390")]
+    [InlineData("vnc.example:5907")]
+    [InlineData("[2001:db8::12]:3311")]
+    public void WildcardAllowsUnlistedEndpointsAndKeepsConcreteSuggestions(string address)
+    {
+        const string suggested = "desktop.example:3389";
+        Assert.True(RemoteEndpoint.TryParse(address, null, out var target));
+        Assert.True(RemoteEndpoint.TryParse(suggested, null, out var known));
+        string[] open = [suggested, " * "];
+        Assert.True(Gateway.AllowsTarget(open, target));
+        Assert.Equal(known, Assert.Single(Gateway.ConfiguredTargets(open)));
+        Assert.False(Gateway.AllowsTarget([suggested, "*.example:5907"], target));
+        Assert.True(Gateway.AllowsTarget([suggested], known));
+    }
+    [Theory]
     [InlineData("https", "192.0.2.1:5443", " wss://192.0.2.1:5443")]
     [InlineData("https", "[::1]:5443", " wss://[::1]:5443")]
     [InlineData("http", "localhost:5081", " ws://localhost:5081")]
@@ -106,19 +121,22 @@ public class GatewayTests
     }
 
     [Theory]
-    [InlineData("::ffff:192.0.2.42", "https", true, true)]
-    [InlineData("2001:db8:1::20", "https", true, true)]
-    [InlineData("198.51.100.42", "https", true, false)]
-    [InlineData("192.0.2.42", "http", true, false)]
-    [InlineData("192.0.2.42", "https", false, false)]
-    public void TokenlessLanUsesTheTcpPeerHttpsAndAnExplicitTargetList(string peer, string scheme, bool hasTargets, bool expected)
+    [InlineData("::ffff:192.0.2.42", "https", "desktop.example:3389", true)]
+    [InlineData("2001:db8:1::20", "https", "desktop.example:3389", true)]
+    [InlineData("198.51.100.42", "https", "desktop.example:3389", false)]
+    [InlineData("192.0.2.42", "http", "desktop.example:3389", false)]
+    [InlineData("192.0.2.42", "https", null, false)]
+    [InlineData("192.0.2.42", "https", "*", true)]
+    [InlineData("198.51.100.42", "https", "*", false)]
+    [InlineData("192.0.2.42", "http", "*", false)]
+    public void TokenlessLanRequiresAnAuthorizedHttpsPeerAndConfiguredTargets(string peer, string scheme, string? entry, bool expected)
     {
         var context = new DefaultHttpContext();
         context.Request.Host = new HostString("gateway.example", 5443);
         context.Request.Scheme = scheme;
         context.Connection.RemoteIpAddress = IPAddress.Parse(peer);
         context.Request.Headers["X-Forwarded-For"] = "192.0.2.42";
-        string[] targets = hasTargets ? ["desktop.example:3389"] : [];
+        string[] targets = entry == null ? [] : [entry];
         Assert.Equal(expected, Gateway.AllowsSession(context, null, targets, ["192.0.2.0/24", "2001:db8:1::/64"]));
         Assert.False(Gateway.AllowsSession(context, null, targets, []));
         Assert.False(Gateway.AllowsSession(context, null, targets, ["invalid"]));
@@ -151,10 +169,11 @@ public class GatewayTests
     }
 
     [Theory]
-    [InlineData(true, false)]
-    [InlineData(false, false)]
-    [InlineData(true, true)]
-    public async Task UntrustedRdpCertificateReachesBrowserBeforeAuthentication(bool interactive, bool pasted)
+    [InlineData(true, false, false)]
+    [InlineData(false, false, false)]
+    [InlineData(true, true, false)]
+    [InlineData(true, true, true)]
+    public async Task UntrustedRdpCertificateReachesBrowserBeforeAuthentication(bool interactive, bool pasted, bool anyTarget)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(12));
         var token = deadline.Token;
@@ -171,7 +190,7 @@ public class GatewayTests
         using var gateway = WebSocket.CreateFromStream(gatewayTcp.GetStream(), true, null, Timeout.InfiniteTimeSpan);
         int targetPort = ((IPEndPoint)target.LocalEndpoint).Port;
         string entry = $"127.0.0.1:{targetPort}";
-        var serve = Gateway.Serve(gateway, null, [entry], token);
+        var serve = Gateway.Serve(gateway, null, anyTarget ? ["*", "desktop.example:3389"] : [entry], token);
         var connect = JsonSerializer.SerializeToUtf8Bytes(new { type = "connect", protocol = "rdp", host = pasted ? entry : "127.0.0.1",
             port = pasted ? 3389 : targetPort, certificatePrompt = interactive });
         await browser.SendAsync(connect.AsMemory(), WebSocketMessageType.Text, true, token);
