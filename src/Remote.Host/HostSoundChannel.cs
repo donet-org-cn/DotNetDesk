@@ -77,6 +77,7 @@ internal sealed class HostSoundChannel(Action<byte[]> send)
             {
                 int selected;
                 lock (gate) selected = ready ? rate : 0;
+                if (selected != 0 && desktop.IsPaused) selected = 0;
                 int delay = selected == 0 ? 100 : 10;
                 byte[]? samples = null;
                 if (currentRate != selected) { source?.Dispose(); source = null; currentRate = selected; }
@@ -103,7 +104,7 @@ internal sealed class HostSoundChannel(Action<byte[]> send)
                 {
                     // At most 20 ms per PDU, including when WASAPI delivers a backlog.
                     int max = selected / 50 * 4;
-                    for (int at = 0; at < samples.Length && !token.IsCancellationRequested; at += max)
+                    for (int at = 0; at < samples.Length && !token.IsCancellationRequested && !desktop.IsPaused; at += max)
                         Wave(samples.AsSpan(at, Math.Min(max, samples.Length - at)), selected);
                     continue;
                 }

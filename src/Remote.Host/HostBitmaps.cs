@@ -3,6 +3,7 @@ using System.Buffers.Binary;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Remote.Core;
+using SimdSkia.Imaging;
 
 namespace Remote.Host;
 
@@ -10,6 +11,17 @@ internal sealed class HostBitmaps(int width, int height, int depth, bool planar,
     int left = 0, int top = 0) : IDisposable
 {
     private const int TileWidth = 64, TileHeight = 32;
+    private const int PauseWidth = 320, PauseHeight = 108;
+    private static readonly Lazy<byte[]> PauseImage = new(() =>
+    {
+        using var resource = typeof(HostBitmaps).Assembly.GetManifestResourceStream("Remote.Host.DesktopPaused.png")!;
+        using var png = new MemoryStream();
+        resource.CopyTo(png);
+        using var image = PngCodec.Decode(png.ToArray());
+        var pixels = image.CopyBytes();
+        for (int i = 0; i < pixels.Length; i += 4) (pixels[i], pixels[i + 2]) = (pixels[i + 2], pixels[i]);
+        return pixels;
+    });
     private readonly byte[] previous = ArrayPool<byte>.Shared.Rent(checked(width * height * 4));
     private readonly byte[] update = new byte[22 + TileWidth * TileHeight * 4];
     private readonly ArrayBufferWriter<byte> batch = new(16384);
@@ -19,6 +31,20 @@ internal sealed class HostBitmaps(int width, int height, int depth, bool planar,
 
     internal void Frame(ReadOnlySpan<byte> bgra, bool full, CancellationToken token)
         => Frame(bgra, new(0, 0, width, height), full, token);
+
+    internal void Paused(CancellationToken token)
+    {
+        Span<byte> frame = previous.AsSpan(0, width * height * 4);
+        frame.Clear();
+        if (width >= PauseWidth && height >= PauseHeight)
+        {
+            ReadOnlySpan<byte> card = PauseImage.Value;
+            int offset = ((height - PauseHeight) / 2 * width + (width - PauseWidth) / 2) * 4;
+            for (int row = 0; row < PauseHeight; row++)
+                card.Slice(row * PauseWidth * 4, PauseWidth * 4).CopyTo(frame[(offset + row * width * 4)..]);
+        }
+        Frame(frame, true, token);
+    }
 
     internal bool Frame(ReadOnlySpan<byte> bgra, Area region, bool full, CancellationToken token)
     {

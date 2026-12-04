@@ -9,18 +9,21 @@ internal sealed class ConsoleHandoffPanel : Expander, IDisposable
 {
     private readonly Window window;
     private readonly CancellationToken lifetime;
-    private readonly CheckBox onClose = new() { Content = "下次关闭外层 mstsc 时切换" };
+    private readonly Action<bool> savePreference;
+    private readonly CheckBox onClose = new() { Content = "关闭外层 mstsc 时自动切换到物理屏幕" };
     private readonly Button now = new() { Content = "立即切换并断开 mstsc" };
     private readonly TextBlock message = new() { TextWrapping = TextWrapping.Wrap };
     private nint registeredWindow;
     private ConsoleHandoffRequest? armed;
-    private bool disposed;
+    private bool disposed, reverting, moving;
 
-    internal ConsoleHandoffPanel(Window window, CancellationToken lifetime)
+    internal ConsoleHandoffPanel(Window window, CancellationToken lifetime, bool enabled, Action<bool> savePreference)
     {
         this.window = window;
         this.lifetime = lifetime;
+        this.savePreference = savePreference;
         Header = "关闭外层 mstsc 后继续共享";
+        onClose.IsChecked = enabled;
         Content = new StackPanel
         {
             Spacing = 6,
@@ -31,52 +34,83 @@ internal sealed class ConsoleHandoffPanel : Expander, IDisposable
             }
         };
         now.Click += async (_, _) => await Move(null);
-        onClose.IsCheckedChanged += (_, _) =>
+        onClose.IsCheckedChanged += (_, _) => ChangePreference();
+        Arm();
+    }
+
+    private void ChangePreference()
+    {
+        if (reverting || disposed) return;
+        bool enabled = onClose.IsChecked == true;
+        try { savePreference(enabled); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or System.Security.SecurityException)
         {
-            armed = null;
-            if (onClose.IsChecked != true) { message.Text = ""; return; }
-            try
+            reverting = true;
+            try { onClose.IsChecked = !enabled; }
+            finally { reverting = false; }
+            message.Text = "无法保存自动切换设置。" + e.Message;
+            return;
+        }
+        armed?.Cancel();
+        armed = null;
+        if (enabled) Arm(); else message.Text = "自动切换已关闭。";
+    }
+
+    private void Arm(bool showUnavailable = true)
+    {
+        if (disposed || moving || lifetime.IsCancellationRequested || onClose.IsChecked != true) return;
+        try
+        {
+            if (registeredWindow == 0)
             {
-                if (registeredWindow == 0)
-                {
-                    nint handle = window.TryGetPlatformHandle()?.Handle ?? 0;
-                    if (handle == 0 || !WTSRegisterSessionNotification(handle, 0))
-                        throw new InvalidOperationException("Windows 无法订阅当前会话的断开通知。可选择立即切换。");
-                    registeredWindow = handle;
-                    Win32Properties.AddWndProcHookCallback(window, SessionChange);
-                }
-                armed = new(WindowsConsoleHandoff.Prepare());
-                message.Text = "已准备本次切换，可以关闭外层 mstsc。锁屏或结束协助会取消这次授权。";
+                nint handle = window.TryGetPlatformHandle()?.Handle ?? 0;
+                if (handle == 0 || !WTSRegisterSessionNotification(handle, 0))
+                    throw new InvalidOperationException("Windows 无法订阅当前会话的断开通知。可选择立即切换。");
+                registeredWindow = handle;
+                Win32Properties.AddWndProcHookCallback(window, SessionChange);
             }
-            catch (InvalidOperationException e) { onClose.IsChecked = false; message.Text = e.Message; }
-        };
+            var prepared = new ConsoleHandoffRequest(WindowsConsoleHandoff.Prepare());
+            armed?.Cancel();
+            armed = prepared;
+            message.Text = "自动切换已启用，可以关闭外层 mstsc。";
+        }
+        catch (InvalidOperationException e)
+        {
+            armed?.Cancel();
+            armed = null;
+            if (showUnavailable) message.Text = e.Message;
+        }
     }
 
     private nint SessionChange(nint hwnd, uint msg, nint wParam, nint lParam, ref bool handled)
     {
         const uint WmWtsSessionChange = 0x02b1;
-        if (msg != WmWtsSessionChange || (uint)lParam != WindowsConsoleHandoff.CurrentSession || armed is not { } request)
+        if (msg != WmWtsSessionChange || (uint)lParam != WindowsConsoleHandoff.CurrentSession || disposed)
             return 0;
-        if (request.OnSessionChange(wParam) || request.Canceled)
+        var request = armed;
+        if (request?.OnSessionChange(wParam) == true)
         {
             Dispatcher.UIThread.Post(() =>
             {
-                if (armed != request || disposed) return;
-                if (request.Canceled)
-                {
-                    onClose.IsChecked = false;
-                    message.Text = "Windows 的登录或锁定状态已改变，本次切换已取消。";
-                }
-                else _ = Move(request);
+                if (armed == request && !request.Canceled) _ = Move(request);
             });
         }
+        else if (wParam is 1 or 3 or 8 or 15) // Console/remote connect, unlock, or desktop ready.
+            Dispatcher.UIThread.Post(() => Arm());
+        else if (request?.Canceled == true)
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (armed != request || disposed || moving) return;
+                armed = null;
+                message.Text = "本次切换已取消。自动切换设置已保留，重新登录并解锁后会再次准备。";
+            });
         return 0;
     }
 
     private async Task Move(ConsoleHandoffRequest? request)
     {
-        if (disposed || lifetime.IsCancellationRequested || !IsEnabled) return;
-        onClose.IsChecked = false;
+        if (disposed || lifetime.IsCancellationRequested || moving) return;
+        moving = true;
         IsEnabled = false;
         message.Text = "正在将当前会话切换到物理屏幕…";
         try
@@ -84,20 +118,27 @@ internal sealed class ConsoleHandoffPanel : Expander, IDisposable
             await Task.Run(() =>
             {
                 uint target = request?.Console ?? WindowsConsoleHandoff.Prepare();
-                lifetime.ThrowIfCancellationRequested();
-                WindowsConsoleHandoff.Transfer(target, afterDisconnect: request != null);
+                WindowsConsoleHandoff.Transfer(target, request, lifetime);
             }, lifetime);
             message.Text = "已切换。可用相同的协助地址和密码连接物理桌面。";
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         catch (InvalidOperationException e) { message.Text = e.Message; }
-        finally { IsEnabled = !disposed; }
+        finally
+        {
+            armed?.Cancel();
+            armed = null;
+            moving = false;
+            IsEnabled = !disposed;
+            Arm(showUnavailable: false);
+        }
     }
 
     public void Dispose()
     {
         if (disposed) return;
         disposed = true;
+        armed?.Cancel();
         armed = null;
         IsEnabled = false;
         if (registeredWindow == 0) return;

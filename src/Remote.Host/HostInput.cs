@@ -48,8 +48,10 @@ internal interface IHostDesktop : IDisposable
     int Width { get; }
     int Height { get; }
     bool TracksDamage => false;
+    bool IsPaused => false;
     // Packed BGRA for the specified desktop rectangle. An empty span means no capture was needed.
     ReadOnlySpan<byte> Capture(bool force, out Area region);
+    void SuspendCapture() { }
     void Input(ReadOnlySpan<HostInput> events);
     void ReleaseInput();
     void CheckAccess() { }

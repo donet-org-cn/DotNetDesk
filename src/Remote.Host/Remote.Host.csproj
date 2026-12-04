@@ -12,6 +12,7 @@
     <PackageReference Include="Avalonia.Themes.Fluent" Version="[12.1.6]" />
     <InternalsVisibleTo Include="Remote.Tests" />
     <EmbeddedResource Include="Invitation.png" />
+    <EmbeddedResource Include="DesktopPaused.png" />
     <Content Include="../../LICENSE" Link="LICENSE" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

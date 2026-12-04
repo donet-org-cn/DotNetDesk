@@ -43,6 +43,7 @@ internal sealed record HostSettings
     public int MaxConnections { get; init; } = 4;
     public bool UseFixedPassword { get; init; }
     public bool AutoAccept { get; init; }
+    public bool AutoConsoleHandoff { get; init; }
     public SavedPassword? Password { get; init; }
 
     internal static string LocalPath()

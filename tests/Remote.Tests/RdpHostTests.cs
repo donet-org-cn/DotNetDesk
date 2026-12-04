@@ -29,6 +29,8 @@ public partial class RdpHostTests
         public IHostClipboard Clipboard => Text;
         internal ConcurrentQueue<byte[]> Samples { get; } = new();
         internal int AudioOpens;
+        internal volatile bool Paused;
+        public bool IsPaused => Paused;
         internal Func<bool, Exception?>? CaptureFault;
         public IHostAudio OpenAudio(int rate)
         { Assert.Equal(44100, rate); Interlocked.Increment(ref AudioOpens); return new TestAudio(Samples); }
@@ -57,6 +59,74 @@ public partial class RdpHostTests
             BinaryPrimitives.WriteUInt32LittleEndian(next.AsSpan(4 * (y * Width + x)), bgra);
             Volatile.Write(ref frame, next);
         }
+    }
+
+    [Fact]
+    public async Task LockedDesktopKeepsTheSessionAndDropsInputUntilAFullFrameResumes()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0); listener.Start();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12)); var token = timeout.Token;
+        var identity = new HostIdentity(IPAddress.Loopback);
+        var reports = new ConcurrentQueue<string>();
+        var frames = new ConcurrentQueue<bool>();
+        var desktop = new Desktop { Paused = true };
+        desktop.CaptureFault = full =>
+        {
+            frames.Enqueue(full);
+            return desktop.Paused ? new InvalidOperationException("A paused desktop must not be captured.") : null;
+        };
+        var server = Server(listener, identity, (_, _) => Task.FromResult(true), _ => desktop, token, report: reports.Enqueue);
+        await using var client = Client(listener, identity, Invitation, audio: true);
+        var run = client.RunAsync(token);
+
+        async Task WaitForPixel(int x, int y, byte red, byte green, byte blue)
+        {
+            while (true)
+            {
+                using var patch = client.Screen.TakePatch();
+                if (patch != null && x >= patch.Area.X && y >= patch.Area.Y &&
+                    x < patch.Area.X + patch.Area.Width && y < patch.Area.Y + patch.Area.Height)
+                {
+                    var rgb = patch.Pixels.GetRowSpan(y - patch.Area.Y)[(4 * (x - patch.Area.X))..];
+                    if (rgb[0] == red && rgb[1] == green && rgb[2] == blue) return;
+                }
+                await Task.Delay(15, token);
+            }
+        }
+
+        try
+        {
+            await client.Ready.WaitAsync(token);
+            await WaitForPixel(2, 67, 105, 212, 203); // Static waiting card, no desktop pixels.
+            client.Send(new(InputKind.Move, 11, 9));
+            client.Send(new(InputKind.Clipboard, Text: "discard this while locked"));
+            await Task.Delay(250, token);
+            Assert.Empty(frames);
+            Assert.Empty(desktop.Events);
+            Assert.Empty(desktop.Text.Writes);
+            Assert.Equal(0, desktop.AudioOpens);
+            Assert.False(run.IsCompleted);
+
+            desktop.Color(0, 0, 0x00449871);
+            desktop.Paused = false;
+            await WaitForPixel(0, 0, 0x44, 0x98, 0x71);
+            Assert.True(frames.TryPeek(out bool full) && full);
+            client.Send(new(InputKind.Move, 43, 25));
+            while (desktop.Events.IsEmpty || desktop.AudioOpens == 0) await Task.Delay(15, token);
+            Assert.DoesNotContain(desktop.Events, input => input.A == 11);
+            Assert.Empty(desktop.Text.Writes);
+
+            desktop.Paused = true;
+            await WaitForPixel(2, 67, 105, 212, 203);
+            Assert.True(desktop.Released);
+            desktop.Color(0, 0, 0x00cc2255);
+            desktop.Paused = false;
+            await WaitForPixel(0, 0, 0xcc, 0x22, 0x55);
+            Assert.Equal(2, reports.Count(x => x.Contains("正在等待登录或解锁")));
+            Assert.Equal(2, reports.Count(x => x.Contains("桌面已恢复")));
+        }
+        finally { client.Stop(); }
+        await run; await server.WaitAsync(token);
     }
 
     private sealed class TestAudio(ConcurrentQueue<byte[]> samples) : IHostAudio

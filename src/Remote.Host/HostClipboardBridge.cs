@@ -17,7 +17,7 @@ internal sealed class HostClipboardBridge
     private long fileRevision = -1;
     private readonly CancellationToken lifetime;
     private long requestedAt, nextPoll;
-    private bool received;
+    private bool received, paused;
     private byte[]? pastedDigest;
 
     internal HostClipboardBridge(IHostDesktop desktop, IHostClipboard local, Action<byte[]> send, Action<string> status,
@@ -47,6 +47,11 @@ internal sealed class HostClipboardBridge
     {
         lock (gate)
         {
+            if (!DesktopReady())
+            {
+                channel.Process(message);
+                return;
+            }
             bool wasPending = channel.WaitingForRemoteData;
             received = false;
             channel.Process(message);
@@ -60,7 +65,7 @@ internal sealed class HostClipboardBridge
                 {
                     fileOffer = new(files, (index, offset, count, size, ct) =>
                         channel.FetchRange(files.Revision, index, offset, count, size, ct),
-                        () => channel.RemoteFiles.Revision == files.Revision, lifetime);
+                        () => !desktop.IsPaused && channel.RemoteFiles.Revision == files.Revision, lifetime);
                     received = true;
                 }
             }
@@ -78,6 +83,7 @@ internal sealed class HostClipboardBridge
     {
         lock (gate)
         {
+            if (!DesktopReady()) return;
             if (channel.WaitingForRemoteData || incoming != null || fileOffer != null || delayed.Count > 0)
             {
                 for (int i = 0; i < events.Length; i++)
@@ -97,6 +103,7 @@ internal sealed class HostClipboardBridge
     {
         lock (gate)
         {
+            if (!DesktopReady()) return;
             long now = Environment.TickCount64;
             if (now < nextPoll) return;
             nextPoll = now + 100;
@@ -114,6 +121,25 @@ internal sealed class HostClipboardBridge
                 else if (text != null) channel.Offer(text); else channel.ClearOffer();
             }
         }
+    }
+
+    internal void PauseDesktop()
+    {
+        lock (gate) SetPaused(true);
+    }
+
+    private bool DesktopReady()
+    {
+        SetPaused(desktop.IsPaused);
+        return !paused;
+    }
+
+    private void SetPaused(bool value)
+    {
+        if (paused == value) return;
+        paused = value;
+        channel.PauseServerDesktop(value);
+        if (value) CancelPaste();
     }
 
     private void Apply()

@@ -9,12 +9,15 @@ namespace Remote.Host;
 internal sealed class ConsoleHandoffRequest(uint console)
 {
     internal uint Console { get; } = console;
-    internal bool Canceled { get; private set; }
+    private volatile bool canceled;
+    internal bool Canceled => canceled;
     private bool disconnected;
+
+    internal void Cancel() => canceled = true;
 
     internal bool OnSessionChange(nint reason)
     {
-        if (reason is 1 or 2 or 3 or 5 or 6 or 7 or 11) Canceled = true;
+        if (reason is 1 or 2 or 3 or 5 or 6 or 7 or 11) Cancel();
         if (Canceled || disconnected || reason != 4) return false; // WTS_REMOTE_DISCONNECT
         disconnected = true;
         return true;
@@ -25,7 +28,7 @@ internal sealed class ConsoleHandoffRequest(uint console)
 internal static class WindowsConsoleHandoff
 {
     private const int Active = 0, Disconnected = 4;
-    private const int UserName = 5, ConnectState = 8, ClientProtocolType = 16, SessionInfoEx = 25;
+    private const int UserName = 5, ClientProtocolType = 16, SessionInfoEx = 25;
     private const uint NoConsole = uint.MaxValue;
     internal static readonly uint CurrentSession = GetCurrentSession();
 
@@ -50,7 +53,7 @@ internal static class WindowsConsoleHandoff
             return "Windows 桌面已锁定或不可访问。请先使用 Windows 账户登录并解锁。";
         bool expectedState = afterDisconnect ? preparedConsole != null && state.State == Disconnected : state.State == Active && state.Remote;
         if (!expectedState)
-            return "当前会话状态已改变。请在已连接的外层 mstsc 中重新选择切换。";
+            return "当前会话还未准备好。请先用外层 mstsc 登录并解锁。";
         return null;
     }
 
@@ -61,10 +64,12 @@ internal static class WindowsConsoleHandoff
         return state.Console;
     }
 
-    internal static void Transfer(uint preparedConsole, bool afterDisconnect)
+    internal static void Transfer(uint preparedConsole, ConsoleHandoffRequest? request, CancellationToken token)
     {
         var state = Read();
-        if (Unavailable(state, preparedConsole, afterDisconnect) is { } error) throw new InvalidOperationException(error);
+        if (Unavailable(state, preparedConsole, request != null) is { } error) throw new InvalidOperationException(error);
+        token.ThrowIfCancellationRequested();
+        if (request?.Canceled == true) throw new InvalidOperationException("Windows 会话状态已改变，本次自动切换已取消。");
         // An empty (non-null) password asks Windows to authorize the caller as the session owner.
         if (!WTSConnectSessionW(CurrentSession, preparedConsole, string.Empty, true))
         {
@@ -74,12 +79,25 @@ internal static class WindowsConsoleHandoff
         }
     }
 
-    internal static bool IsDisconnected() =>
-        OperatingSystem.IsWindows() && ReadNumber(CurrentSession, ConnectState, sizeof(int)) == Disconnected;
-
     internal static Snapshot Read()
     {
         uint console = WTSGetActiveConsoleSessionId();
+        var (state, unlocked) = ReadSessionState();
+        bool remote = state == Active && ReadNumber(CurrentSession, ClientProtocolType, sizeof(short)) == 2;
+        return new(CurrentSession, console, state, unlocked, WindowsDesktop.Available, remote,
+            console is not (0 or NoConsole) && console != CurrentSession && ConsoleIsEmpty(console));
+    }
+
+    // OpenInputDesktop can return the would-be desktop even when its RDP terminal is detached.
+    internal static bool HasActiveDesktop()
+    {
+        var (state, unlocked) = ReadSessionState();
+        return state == Active && unlocked ||
+            state == -1 && CurrentSession != 0 && CurrentSession == WTSGetActiveConsoleSessionId();
+    }
+
+    private static (int State, bool Unlocked) ReadSessionState()
+    {
         int state = -1;
         bool unlocked = false;
         if (WTSQuerySessionInformationW(0, CurrentSession, SessionInfoEx, out var info, out int length))
@@ -96,9 +114,7 @@ internal static class WindowsConsoleHandoff
             }
             finally { WTSFreeMemory(info); }
         }
-        bool remote = state == Active && ReadNumber(CurrentSession, ClientProtocolType, sizeof(short)) == 2;
-        return new(CurrentSession, console, state, unlocked, WindowsDesktop.Available, remote,
-            console is not (0 or NoConsole) && console != CurrentSession && ConsoleIsEmpty(console));
+        return (state, unlocked);
     }
 
     private static int ReadNumber(uint session, int kind, int size)

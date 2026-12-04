@@ -49,8 +49,12 @@ dotnet run --project src/Remote.Web -c Release -- --urls http://127.0.0.1:5080
 When Remote.Host runs inside a Windows RDP session, its display belongs to that session. Closing the outer client can detach the display while the host process continues running. Start sharing, then expand **关闭外层 mstsc 后继续共享** in the host window to move your desktop back to the physical console. [How Windows attaches terminals to sessions](https://learn.microsoft.com/en-us/windows/win32/termserv/consoles-vs-terminals)
 
 - **立即切换并断开 mstsc** (Switch now and disconnect mstsc) moves the unlocked session to an available physical console and disconnects the outer RDP client. Reconnect to the same assistance address with the same `share` credentials. Anyone at the machine can now see and operate the desktop.
-- **下次关闭外层 mstsc 时切换** (Switch on the next mstsc disconnect) applies once. When you close the outer client, the host attempts the transfer if Windows still reports an unlocked session and an empty physical console. If policy locks on disconnect, use **Switch now** while the outer client is open.
+- Enable **关闭外层 mstsc 时自动切换到物理屏幕** (Automatically switch to the physical console on mstsc disconnect) once to save the preference. When you reconnect to the outer RDP session and unlock Windows, the host prepares for the next disconnect. The transfer requires an unlocked session and an empty physical console. If policy locks on disconnect, use **Switch now** while the outer client is open.
 - If you already closed the outer client and Windows locked the session, reconnect to the system RDP port with your Windows account or unlock the computer locally before transferring. Windows must grant your account permission to connect the session. On a server without a physical console, you can connect DotNetDesk directly to system RDP. Signing out ends that user's Remote.Host process.
+
+### Resume after locking Windows
+
+Approved assistance connections stay open and show a waiting screen while Windows is locked. Screen capture, remote input, clipboard sharing and system audio pause. To resume, unlock locally or sign in to the same Windows account through the system Remote Desktop service if enabled. Windows handles sign-in authentication. The `share` account uses separate assistance credentials. [Windows workstation locking](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-lockworkstation)
 
 ### Linux physical desktops
 

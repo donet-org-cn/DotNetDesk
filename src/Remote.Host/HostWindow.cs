@@ -187,7 +187,7 @@ internal sealed class HostWindow : Window
     private async Task Listen()
     {
         if (current != null) return;
-        if (OperatingSystem.IsWindows() && !WindowsDesktop.Available) { status.Text = "请先解锁并进入 Windows 桌面。"; return; }
+        if (OperatingSystem.IsWindows() && !Environment.UserInteractive) { status.Text = "请在 Windows 的已登录交互会话中启动协助。"; return; }
         using var life = new CancellationTokenSource();
         current = life; settingsPanel.IsEnabled = save.IsEnabled = false; start.Content = "结束协助";
         status.Text = "正在开启协助…";
@@ -221,7 +221,12 @@ internal sealed class HostWindow : Window
             codeField.IsVisible = !settings.UseFixedPassword; details.IsVisible = true;
             if (OperatingSystem.IsWindows())
             {
-                handoff = new(this, life.Token);
+                handoff = new(this, life.Token, settings.AutoConsoleHandoff, enabled =>
+                {
+                    var updated = settings with { AutoConsoleHandoff = enabled };
+                    updated.Save(HostSettings.LocalPath());
+                    settings = updated;
+                });
                 details.Children.Insert(1, handoff);
             }
             status.Text = settings.UseFixedPassword ? "正在监听，使用固定密码。" : "正在监听，本次邀请有效期为 10 分钟。";
@@ -229,7 +234,6 @@ internal sealed class HostWindow : Window
             {
                 count.Text = $"已连接 {activity.Connected} / {settings.MaxConnections}　待接入 {activity.Pending}";
                 code.Text = activity.Code ?? "";
-                if (!activity.Accepting) handoff?.Dispose();
                 if (!activity.Accepting && !settings.UseFixedPassword) status.Text = "邀请已到期，已连接的客户端可以继续使用。";
             }), message => Post(() => status.Text = message), life.Token);
             status.Text = life.IsCancellationRequested ? "协助已结束。" : "本次邀请已结束。";

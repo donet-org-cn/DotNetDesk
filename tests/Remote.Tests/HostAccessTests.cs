@@ -112,16 +112,21 @@ public partial class RdpHostTests
         try
         {
             var defaults = HostSettings.Load(path);
-            Assert.False(defaults.AutoAccept); Assert.False(defaults.UseFixedPassword);
-            var options = defaults with { Password = SavedPassword.Create(Fixed), UseFixedPassword = true, AutoAccept = true, MaxConnections = 3 };
+            Assert.False(defaults.AutoAccept); Assert.False(defaults.UseFixedPassword); Assert.False(defaults.AutoConsoleHandoff);
+            var options = defaults with { Password = SavedPassword.Create(Fixed), UseFixedPassword = true,
+                AutoAccept = true, AutoConsoleHandoff = true, MaxConnections = 3 };
             options.Save(path);
             var restored = HostSettings.Load(path);
-            Assert.True(restored.AutoAccept && restored.UseFixedPassword); Assert.Equal(3, restored.MaxConnections);
+            Assert.True(restored.AutoAccept && restored.UseFixedPassword && restored.AutoConsoleHandoff);
+            Assert.Equal(3, restored.MaxConnections);
             Assert.True(restored.Password!.Matches(Encoding.Unicode.GetBytes(Fixed)));
             Assert.False(restored.Password.Matches(Encoding.Unicode.GetBytes(Fixed.ToLowerInvariant())));
             Assert.DoesNotContain("aA+#1!", File.ReadAllText(path));
             (options with { Password = SavedPassword.Create("changed!") }).Save(path);
             Assert.False(HostSettings.Load(path).Password!.Matches(Encoding.Unicode.GetBytes(Fixed)));
+            Assert.True(HostSettings.Load(path).AutoConsoleHandoff);
+            (restored with { AutoConsoleHandoff = false }).Save(path);
+            Assert.False(HostSettings.Load(path).AutoConsoleHandoff);
         }
         finally { if (File.Exists(path)) File.Delete(path); if (Directory.Exists(directory)) Directory.Delete(directory); }
     }

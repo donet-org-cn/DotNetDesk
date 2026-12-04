@@ -13,7 +13,7 @@ internal sealed class RdpShareSession(
     Action onSharing, Action<string>? report = null, Action<SharedDrive, bool>? driveChanged = null)
 {
     private static readonly byte[] FontMap = [0, 0, 0, 0, 3, 0, 4, 0];
-    private int suppressOutput, fullFrame = 1, inputPending, desktopErrorReported;
+    private int suppressOutput, fullFrame = 1, inputPending, desktopErrorReported, desktopPaused;
     private HostClipboardBridge? clipboard;
     private HostSoundChannel? sound;
     private ClipboardChannel? loginClipboard;
@@ -295,6 +295,7 @@ internal sealed class RdpShareSession(
         var soundParts = new ChannelFragments();
         void Apply(ReadOnlySpan<HostInput> events)
         {
+            if (Volatile.Read(ref desktopPaused) != 0 || desktop.IsPaused) return;
             if (clipboard == null) desktop.Input(events); else clipboard.Input(events);
             if (!events.IsEmpty) Interlocked.Exchange(ref inputPending, 1);
         }
@@ -343,10 +344,39 @@ internal sealed class RdpShareSession(
         using var images = new HostBitmaps(desktop.Width, desktop.Height, depth, planar, wire);
         long nextPoll = 0;
         int pollInterval = 67, captureFailures = 0;
+        bool waitingShown = false;
         while (!token.IsCancellationRequested)
         {
             long started = Environment.TickCount64;
             desktop.CheckAccess();
+            if (desktop.IsPaused)
+            {
+                if (Interlocked.Exchange(ref desktopPaused, 1) == 0)
+                {
+                    desktop.SuspendCapture();
+                    clipboard?.PauseDesktop();
+                    desktop.ReleaseInput();
+                    report?.Invoke("Windows 桌面暂不可用，协助连接正在等待登录或解锁。");
+                }
+                if (Volatile.Read(ref suppressOutput) == 0)
+                {
+                    bool refresh = Interlocked.Exchange(ref fullFrame, 0) != 0;
+                    if (!waitingShown || refresh)
+                    {
+                        images.Paused(token);
+                        waitingShown = true;
+                    }
+                }
+                if (token.WaitHandle.WaitOne(150)) break;
+                continue;
+            }
+            if (Interlocked.Exchange(ref desktopPaused, 0) != 0)
+            {
+                waitingShown = false;
+                captureFailures = 0;
+                Interlocked.Exchange(ref fullFrame, 1);
+                report?.Invoke("Windows 桌面已恢复，共享继续。");
+            }
             clipboard?.Poll();
             if (Volatile.Read(ref suppressOutput) == 0)
             {

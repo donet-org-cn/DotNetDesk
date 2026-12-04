@@ -49,8 +49,12 @@ dotnet run --project src/Remote.Web -c Release -- --urls http://127.0.0.1:5080
 如果从系统远程桌面启动 Remote.Host，Windows 会把显示器绑定到外层 RDP 会话。直接关闭外层窗口可能留下一个仍在运行、却没有可采集画面的进程。想让协助接管同一桌面，先开启协助，再在被控端展开 **关闭外层 mstsc 后继续共享**。[Windows 控制台与远程终端](https://learn.microsoft.com/en-us/windows/win32/termserv/consoles-vs-terminals)
 
 - **立即切换并断开 mstsc** 会把当前已解锁的会话交给空闲的物理控制台，同时断开外层窗口。随后用原协助地址和 `share` 密码连接。此时现场人员也能看到并操作屏幕。
-- **下次关闭外层 mstsc 时切换** 对本次断开有效。关闭外层窗口时，如果 Windows 仍报告当前会话已解锁且物理控制台空闲，Host 会尝试切换。如果系统策略在断开时锁屏，请在外层窗口仍打开时使用 **立即切换**。
+- **关闭外层 mstsc 时自动切换到物理屏幕** 勾选一次即可保存。后续重新连接外层 mstsc 并解锁后，Host 会为下一次断开自动准备切换。切换仍要求当前会话已解锁、物理控制台空闲。如果系统策略在断开时锁屏，请在外层窗口仍打开时使用 **立即切换**。
 - 如果已直接关闭且系统已锁屏，用原 Windows 账户连回系统 RDP 端口或在本机解锁，再执行切换。切换需要 Windows 授予会话连接权限。没有物理控制台的服务器可直接用 DotNetDesk 连接系统 RDP 端口。注销 Windows 会结束该用户的 Remote.Host 进程。
+
+### Windows 锁屏后恢复协助
+
+执行锁屏后，已批准的协助连接会保持在线，并显示等待提示。屏幕采集、远程键鼠、剪贴板和系统声音在此期间暂停。在本机解锁，或通过已启用的 Windows 系统远程桌面使用同一 Windows 账户登录后，协助会自动恢复。Windows 登录界面由系统负责验证，协助账户 `share` 使用独立的协助凭据。[Windows 锁屏说明](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-lockworkstation)
 
 ### Linux 物理桌面
 

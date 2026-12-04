@@ -4,7 +4,7 @@ using Remote.Core;
 
 namespace Remote.Host;
 
-internal sealed unsafe class WindowsClipboard(nint owner) : IHostClipboard, IDisposable
+internal sealed unsafe class WindowsClipboard(nint owner, Func<bool> desktopAvailable) : IHostClipboard, IDisposable
 {
     private const uint UnicodeText = 13;
     private uint sequence = GetClipboardSequenceNumber();
@@ -21,7 +21,7 @@ internal sealed unsafe class WindowsClipboard(nint owner) : IHostClipboard, IDis
         lock (gate)
         {
             text = null; files = null;
-            if (sequence == GetClipboardSequenceNumber() || !OpenClipboard(owner)) return false;
+            if (!desktopAvailable() || sequence == GetClipboardSequenceNumber() || !OpenClipboard(owner)) return false;
             try
             {
                 if (lastWriter != 0 && GetClipboardOwner() == lastWriter)
@@ -77,7 +77,7 @@ internal sealed unsafe class WindowsClipboard(nint owner) : IHostClipboard, IDis
 
     public bool TryWriteFiles(ClipboardFileOffer selection)
     {
-        if (!OperatingSystem.IsWindows() || disposed) return false;
+        if (!OperatingSystem.IsWindows() || disposed || !desktopAvailable()) return false;
         lock (gate)
         {
             if (scheduled == selection && installing is { IsCompletedSuccessfully: true })
@@ -92,7 +92,7 @@ internal sealed unsafe class WindowsClipboard(nint owner) : IHostClipboard, IDis
             // answer FileContents requests while Explorer copies a virtual file.
             installing = Dispatcher.UIThread.InvokeAsync(() =>
             {
-                if (!OperatingSystem.IsWindows() || disposed) return false;
+                if (!OperatingSystem.IsWindows() || disposed || !desktopAvailable() || !selection.IsCurrent()) return false;
                 fileClipboard ??= new();
                 if (!fileClipboard.Publish(selection)) return false;
                 lock (gate) { lastWriter = GetClipboardOwner(); sequence = GetClipboardSequenceNumber(); }
@@ -113,7 +113,7 @@ internal sealed unsafe class WindowsClipboard(nint owner) : IHostClipboard, IDis
 
     public bool TryWrite(string text)
     {
-        if (text.Length > RemoteSession.MaxClipboardChars || text.Contains('\0')) return false;
+        if (!desktopAvailable() || text.Length > RemoteSession.MaxClipboardChars || text.Contains('\0')) return false;
         lock (gate)
         {
             if (!OpenClipboard(owner)) return false;

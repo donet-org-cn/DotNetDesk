@@ -35,6 +35,7 @@ internal sealed partial class ClipboardChannel(Action<byte[]> send, Action<strin
     private bool hasText;
     private bool ready, longNames, pending, replaced;
     private bool server, allowHostFiles;
+    private bool serverDesktopPaused;
     private uint requestedFormat, nextFormat;
     // Format list responses have no request ID. They acknowledge advertisements in wire order.
     private long sentLists, acknowledgedLists, pasteList;
@@ -83,6 +84,18 @@ internal sealed partial class ClipboardChannel(Action<byte[]> send, Action<strin
         {
             ReplacingRemoteSelection(); ownText = ""; hasText = false; ownFiles = [];
             if (ready) Advertise();
+        }
+    }
+
+    internal void PauseServerDesktop(bool paused)
+    {
+        lock (gate)
+        {
+            if (serverDesktopPaused == paused) return;
+            serverDesktopPaused = paused;
+            if (!paused) return;
+            lockedFiles.Clear();
+            ClearOffer();
         }
     }
     internal void Offer(string text)
@@ -184,6 +197,7 @@ internal sealed partial class ClipboardChannel(Action<byte[]> send, Action<strin
                         else if (selected == 0 && id == 13) selected = id;
                     }
                     Message(3, 1, []);
+                    if (serverDesktopPaused) break;
                     if (loginPaste != null)
                     {
                         loginFormat = selected;
