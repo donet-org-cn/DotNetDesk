@@ -82,7 +82,7 @@ dotnet publish src/Remote.Desktop -c Release -o artifacts/desktop
 dotnet publish src/Remote.Web -c Release -o artifacts/web
 ~~~
 
-保留发布目录中的依赖和网页资源。安装相应运行时后，桌面端可通过 `dotnet Remote.Desktop.dll` 启动，网关可通过 `dotnet Remote.Web.dll` 启动。仓库提供源码和本地构建命令，项目暂未发布 NuGet 包。
+保留发布目录中的依赖和网页资源。安装相应运行时后，桌面端可通过 `dotnet Remote.Desktop.dll` 启动，网关可通过 `dotnet Remote.Web.dll` 启动。
 
 | 目录 | 内容 |
 | --- | --- |
@@ -92,6 +92,14 @@ dotnet publish src/Remote.Web -c Release -o artifacts/web
 | [tests](tests) | 回环协议、文件完整性、音频样本、网关和浏览器测试 |
 
 浏览器互操作测试需要 Node.js 与 Playwright 的 Chromium 和 WebKit，先完成 Release 构建，再运行 `node tests/Interop/mobile_web.cjs`。硬件与部署环境的验证可在自己的系统上进一步完成。
+
+## NuGet 协议库
+
+在 .NET 10 项目中安装稳定版后，可通过 `Remote.Core.RemoteSession` 为自己的应用集成 RDP 和 VNC 会话。[DotNetDesk.Core](https://www.nuget.org/packages/DotNetDesk.Core/1.0.0) · [调用示例](src/Remote.Core/README.md)
+
+~~~sh
+dotnet add package DotNetDesk.Core --version 1.0.0
+~~~
 
 ## 开源许可
 

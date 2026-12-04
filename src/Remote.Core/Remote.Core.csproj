@@ -1,9 +1,23 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>DotNetDesk.Core</PackageId>
+    <Authors>DotNetDesk contributors</Authors>
+    <Description>Managed RDP and VNC client stack for .NET 10. Bouncy Castle TLS, SimdSkia pixel processing, clipboard, file transfer, and audio playback data.</Description>
+    <PackageProjectUrl>https://github.com/donet-org-cn/DotNetDesk</PackageProjectUrl>
+    <PackageLicenseExpression>0BSD</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageTags>rdp;vnc;rfb;remote-desktop;simdskia</PackageTags>
+    <RepositoryUrl>https://github.com/donet-org-cn/DotNetDesk.git</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+  </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="BouncyCastle.Cryptography" Version="2.7.0" />
     <PackageReference Include="SimdSkia.Core" Version="0.1.16" />
     <PackageReference Include="SimdSkia.Imaging" Version="0.1.16" />
     <PackageReference Include="SharpZipLib" Version="1.4.2" />
     <InternalsVisibleTo Include="Remote.Tests" />
+    <None Update="README.md" Pack="true" PackagePath="/" />
+    <None Include="../../LICENSE" Pack="true" PackagePath="/" />
   </ItemGroup>
 </Project>

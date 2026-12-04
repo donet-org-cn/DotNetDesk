@@ -82,7 +82,7 @@ dotnet publish src/Remote.Desktop -c Release -o artifacts/desktop
 dotnet publish src/Remote.Web -c Release -o artifacts/web
 ~~~
 
-Keep the published dependencies and web assets together. With the corresponding runtime installed, launch the desktop app using `dotnet Remote.Desktop.dll` or the gateway using `dotnet Remote.Web.dll`. The project is currently distributed as source, with local build instructions.
+Keep the published dependencies and web assets together. With the corresponding runtime installed, launch the desktop app using `dotnet Remote.Desktop.dll` or the gateway using `dotnet Remote.Web.dll`.
 
 | Directory | Contents |
 | --- | --- |
@@ -92,6 +92,14 @@ Keep the published dependencies and web assets together. With the corresponding 
 | [tests](tests) | Loopback protocol, file integrity, audio sample, gateway, and browser tests |
 
 The browser interoperability test needs Node.js and Playwright with Chromium and WebKit. Build in Release mode, then run `node tests/Interop/mobile_web.cjs`. Physical audio and graphical desktop coverage depend on the platform used to test.
+
+## NuGet library
+
+Install the stable package in a .NET 10 project to use `Remote.Core.RemoteSession` and embed RDP or VNC into your own application. [DotNetDesk.Core](https://www.nuget.org/packages/DotNetDesk.Core/1.0.0) · [API example](src/Remote.Core/README.md)
+
+~~~sh
+dotnet add package DotNetDesk.Core --version 1.0.0
+~~~
 
 ## License
 
