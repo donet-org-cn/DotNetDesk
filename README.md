@@ -11,6 +11,10 @@ DotNetDesk 可以从桌面应用或浏览器连接 RDP 和 VNC。要和对方一
 | 共享当前已登录的 Windows 或 Linux X11 桌面 | [Remote.Host](src/Remote.Host)，提供 RDP 协助服务，可让多个控制方看见并操作同一个桌面 |
 | 在自己的 .NET 应用中接入 RDP 和 VNC | [Remote.Core](src/Remote.Core)，提供 C# 协议实现、Bouncy Castle TLS、基于 SimdSkia 和 .NET SIMD 的像素处理、输入和虚拟通道 |
 
+## 下载正式版
+
+控制端下载 Remote.Desktop，分享屏幕的电脑下载 Remote.Host，提供浏览器入口的机器下载 Remote.Web。Windows x64 和 Linux 被控端的自包含包已带运行时。桌面跨平台包需要 .NET 10 运行时，Web 网关包需要 ASP.NET Core 10 运行时。解压整个归档，按发布页的启动命令运行。[GitHub Releases](https://github.com/donet-org-cn/DotNetDesk/releases/latest)
+
 ## 快速连接
 
 安装 [.NET 10 SDK](https://dotnet.microsoft.com/zh-cn/download/dotnet/10.0)，取得源码并还原依赖。

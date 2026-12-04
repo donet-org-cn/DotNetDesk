@@ -11,6 +11,10 @@ Use DotNetDesk to connect to RDP and VNC desktops from a desktop app or a browse
 | Share a signed-in Windows or Linux X11 desktop | [Remote.Host](src/Remote.Host) serves the current screen over RDP. Multiple controllers can view and operate the same desktop |
 | Embed an RDP or VNC client in a .NET application | [Remote.Core](src/Remote.Core) provides C# protocol implementations, Bouncy Castle TLS, pixel processing with SimdSkia and .NET SIMD, input and virtual channels |
 
+## Download a release
+
+Use Remote.Desktop on the controller, Remote.Host on the computer sharing its screen, and Remote.Web on the machine serving the browser gateway. The self-contained Windows x64 builds and Linux host builds include the runtime. The portable desktop build requires the .NET 10 Runtime. The web gateway requires the ASP.NET Core 10 Runtime. Extract the complete archive and follow the launch commands on the release page. [GitHub Releases](https://github.com/donet-org-cn/DotNetDesk/releases/latest)
+
 ## Connect to a desktop
 
 Install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), clone the repository and restore the dependencies.
